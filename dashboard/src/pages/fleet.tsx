@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { Link, useNavigate } from "react-router"
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "recharts"
 
+import { HouseholdFleetCard } from "@/components/household"
 import { FleetWhatIfCard } from "@/components/migration-whatif"
 import { useFleetClock } from "@/components/app-shell"
 import { DeliveredLateBadge } from "@/components/delivery"
@@ -629,6 +630,7 @@ export function FleetPage() {
           <ReadinessChart data={readiness.data} />
         </div>
         <div className="flex min-w-0 flex-col gap-4 xl:col-span-4">
+          <HouseholdFleetCard />
           <RecentEvents />
           <RecentIncidents />
         </div>

@@ -6,6 +6,7 @@ import { ExplorerPage } from "@/pages/explorer"
 import { FleetPage } from "@/pages/fleet"
 import { HomeIndex, HomePage } from "@/pages/home"
 import { IntegrationsPage } from "@/pages/integrations"
+import { HouseholdPage } from "@/pages/household"
 import { LandingPage } from "@/pages/landing"
 
 export function App() {
@@ -20,6 +21,7 @@ export function App() {
         <Route path="explorer" element={<ExplorerPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
       </Route>
+      <Route path="h/:token" element={<HouseholdPage />} />
       <Route path="*" element={<Navigate to="/fleet" replace />} />
     </Routes>
   )

@@ -8,6 +8,7 @@ import { DeliveredLateBadge } from "@/components/delivery"
 import { ApiError, Eyebrow, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
 import { AllowlistCard, TriageActions, TriageBadge } from "@/components/triage"
 import { MigrationWhatIfCard } from "@/components/migration-whatif"
+import { HouseholdAsk, HouseholdBadge, HouseholdProvider } from "@/components/household"
 import {
   Combobox,
   ComboboxContent,
@@ -213,6 +214,7 @@ function IncidentTimeline({
                 {i.escalated ? <Badge variant="critical">Escalated to alarm</Badge> : null}
                 <DeliveredLateBadge item={i} />
                 <TriageBadge incident={i} />
+                <HouseholdBadge incident={i} />
                 <span className="ml-auto font-mono text-muted-foreground">score {pct(i.score)}</span>
               </span>
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
@@ -230,6 +232,7 @@ function IncidentTimeline({
           {active ? (
             <TriageActions incident={i} className="pr-2.5 pb-2.5 pl-[calc(4.5rem+1rem+1.75rem)]" />
           ) : null}
+          {active ? <HouseholdAsk incident={i} className="pr-2.5 pb-2.5 pl-[calc(4.5rem+1rem+1.75rem)]" /> : null}
           </div>
         )
       })}
@@ -623,7 +626,9 @@ export function HomePage() {
             </CardHeader>
             <CardContent>
               {h.incidents.length ? (
-                <IncidentTimeline incidents={h.incidents} selected={selectedIncident?.event_id ?? null} onSelect={select} />
+                <HouseholdProvider homeId={h.home_id}>
+                  <IncidentTimeline incidents={h.incidents} selected={selectedIncident?.event_id ?? null} onSelect={select} />
+                </HouseholdProvider>
               ) : (
                 <Empty>
                   <EmptyHeader>
