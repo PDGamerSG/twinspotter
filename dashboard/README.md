@@ -54,6 +54,19 @@ The dashboard has three views:
   timeline (notices drawn as grey squares) and a 6 h / 24 h / 72 h correlation window
   switch. Each campaign is marked confirmed (an alarm or warning in some home) or
   unconfirmed (notices only); homes that only saw notices are marked "To confirm".
+- **Integrations** (`/integrations`): export buttons for OCSF, CEF, syslog and JSON Lines with
+  the kind and time-window filters, and a preview of the first record or lines
+  (`GET /v1/incidents/export`); the webhook destinations as the server reports them (secrets
+  and URL paths redacted), how a receiver checks the signature, and the deliveries to the
+  built-in demo sink as they arrive (polled every 4 s), each with its attempts (a simulated
+  503 shows a retry) and "Signature valid" once the sink has checked it (`GET /v1/webhooks`);
+  and the delivered-late summary with the replay's simulated WAN outages
+  (`GET /v1/fleet/delivery`). Downloads go through `fetch` with the session header, so this
+  browser's triage shows in the exported status fields.
+- **Delivered late** badge: on the Fleet incident list, the recent-events list and the Home
+  timeline, for events that reached the Fleet service more than 5 minutes after detection
+  (`delayed` from the API). The tooltip gives both times. The detection is unchanged; the
+  gateway was offline and sent its queue later.
 
 **Live updates.** Every view polls the API every 12 s and pauses while the tab is hidden.
 The recent-events list reads `GET /v1/feed?limit=12` when `GET /v1/health` carries a

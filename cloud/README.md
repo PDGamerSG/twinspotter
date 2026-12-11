@@ -516,6 +516,169 @@ asyncio.run(main())
 
 Locally the endpoint is `http://127.0.0.1:8787/mcp` once `serve` is running.
 
+## Security operations: export, webhooks, delivery lag
+
+All three are read-only from the outside and live in their own modules (`export.py`,
+`webhooks.py`, `delivery.py`, routes in `integrations.py`). Everything they carry on the public
+demo is simulated.
+
+### Export (`GET /v1/incidents/export`)
+
+`format` is `ocsf`, `cef`, `syslog` or `jsonl`; the other parameters are the filters of
+`/v1/incidents` (`home_id`, `building_id`, `type`, `severity`, `min_severity`, `attacker_fp`,
+`since`, `until`, `kind`, `limit` up to 10 000). The response is streamed, one record per line,
+newest first, with `Content-Disposition: attachment` (`download=false` to view it inline) and
+`X-TwinSpotter-Count`. On a read-only deployment the caller's session triage shows in the status
+fields, as in `/v1/incidents`.
+
+```bash
+curl -s 'localhost:8787/v1/incidents/export?format=ocsf&kind=alarm&limit=50' > alarms.ocsf.jsonl
+curl -s 'localhost:8787/v1/incidents/export?format=cef&since=2026-12-10T00:00:00Z' > incidents.cef
+```
+
+| Format | Source checked (2026-12-11) | What we emit |
+|---|---|---|
+| `ocsf` | OCSF schema **1.10.0** (tag [1.10](https://github.com/ocsf/ocsf-schema/releases/tag/1.10), class [Detection Finding](https://schema.ocsf.io/1.10.0/classes/detection_finding)) | One Detection Finding per line: `class_uid` 2004, `category_uid` 2, `activity_id` 1 (Create), `type_uid` 200401 (class × 100 + activity), `time` in ms, `finding_info` (`uid` = event_id, `title`, `desc`, `types`, `created_time`), `metadata` (`version` 1.10.0, `product`, `original_time`, `received_time` = when the Fleet service received it), `device` (`type_id` 12 Router, `uid` = home), `observables` (subject BSSID as type 3 MAC Address, home as type 47 Device uid), `status_id` from triage, `confidence_score` = score × 100, and the TwinSpotter incident under `unmapped.twinspotter`. |
+| `cef` | "Implementing ArcSight Common Event Format (CEF), Version 27", July 2024 ([PDF](https://www.microfocus.com/documentation/arcsight/arcsight-smartconnectors-25.1/pdfdoc/cef-implementation-standard/cef-implementation-standard.pdf)) | One `CEF:0` line per incident (header and keys below). |
+| `syslog` | [RFC 5424](https://www.rfc-editor.org/rfc/rfc5424) section 6; framing [RFC 6587](https://www.rfc-editor.org/rfc/rfc6587) 3.4 | The CEF line wrapped in an RFC 5424 message, one per line, or octet-counted frames (below). |
+| `jsonl` | — | The incidents exactly as `/v1/incidents` returns them. |
+
+**CEF.** Header `CEF:0|TwinSpotter|Fleet|<version>|<type>:<kind>|<title>|<severity>|`, then
+`rt` (received, ms since the epoch), `start` (detected, ms), `externalId` (event_id),
+`deviceExternalId` (home), `cat`, `smac` (subject BSSID), `msg`, `cs1` SSID, `cs2` attacker
+fingerprint, `cs3` building, `cs4` kind, `cs5` triage state, `cs6` advertised security, `cn1` score
+in %, `cn2` delivery lag in s, `cn3` time to detect in ms, each `csN`/`cnN` with its `csNLabel`.
+Header fields escape a pipe as `\|` and a backslash as `\\`; extension values escape `=` as `\=`
+and a backslash as `\\`, and write line breaks as `\n`.
+
+**Syslog.** `<PRI>1 TIMESTAMP twinspotter-fleet twinspotter - <kind> - BOM CEF:0|…` with facility
+10 (security/authorization), the detection time as TIMESTAMP, the kind as MSGID and no structured
+data; the UTF-8 MSG starts with the BOM as RFC 5424 section 6.4 requires. `framing=octet` gives
+RFC 6587 `MSG-LEN SP SYSLOG-MSG` frames for a TCP or TLS stream. `TWINSPOTTER_SYSLOG_HOSTNAME`
+sets HOSTNAME.
+
+Severity mapping, by kind. A notice is a question, not a detection, and is never exported as one:
+its title starts "Notice (not an attack)", `is_alert` is false, and it is Low.
+
+| Kind | OCSF `severity_id` | CEF severity | Syslog severity |
+|---|---|---|---|
+| `alarm` (critical) | 5 Critical | 10 | 2 Critical |
+| `warning` | 3 Medium | 6 | 4 Warning |
+| `notice` | 2 Low | 3 | 5 Notice |
+| `info` | 1 Informational | 1 | 6 Informational |
+
+The tests check every OCSF line against the required attributes of the 1.10.0 class (embedded in
+`tests/test_export.py`: `activity_id`, `category_uid`, `class_uid`, `finding_info.uid`,
+`metadata.product`, `metadata.version`, `severity_id`, `time`, `type_uid`, `device.type_id`,
+`observables[].type_id`), parse every CEF line back to its `event_id`, and use an SSID with `|`,
+`=` and `\`. That is a check against the required attributes, not a full schema validation.
+
+### Webhooks (`GET /v1/webhooks`)
+
+New twin and downgrade events (from `POST /v1/events` or the live replay; never the seeded
+history) are routed to every destination whose filters match. `GET /v1/webhooks` returns the
+destinations with secrets and URL paths redacted, the signature scheme, delivery counts, the last
+50 deliveries with every attempt, and what the demo sink received.
+
+**Configuration (server only).** `TWINSPOTTER_WEBHOOKS` is a JSON array; a destination that fails
+a check is refused and listed in `config_errors`.
+
+```json
+[{"name": "soc", "url": "https://hooks.example.com/twinspotter", "secret_env": "SOC_WEBHOOK_SECRET",
+  "kinds": ["alarm", "warning"], "min_severity": "warning", "buildings": ["bldg-04"], "payload": "twinspotter"}]
+```
+
+`secret` (or `secret_env`, the name of a variable holding it) is `whsec_` plus base64 of 24 to 64
+random bytes. `payload` is `twinspotter` (`{type: "incident.created", id, timestamp, source,
+data}`) or `ocsf` (the Detection Finding above). There is no endpoint to add or change a
+destination.
+
+**Signature.** [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md)
+v1 (symmetric). Each request carries `webhook-id` (the same on every retry), `webhook-timestamp`
+(Unix seconds) and `webhook-signature: v1,<base64 HMAC-SHA256>` over
+`{webhook-id}.{webhook-timestamp}.{raw body}` with the key decoded from the secret. To verify:
+
+```python
+import base64, hashlib, hmac, time
+def verify(secret: str, headers: dict, body: bytes) -> bool:
+    key = base64.b64decode(secret.removeprefix("whsec_"))
+    msg_id, ts = headers["webhook-id"], headers["webhook-timestamp"]
+    if abs(time.time() - int(ts)) > 300:
+        return False
+    mac = hmac.new(key, f"{msg_id}.{ts}.".encode() + body, hashlib.sha256).digest()
+    expected = "v1," + base64.b64encode(mac).decode()
+    return any(hmac.compare_digest(s, expected) for s in headers["webhook-signature"].split(" "))
+```
+
+**Retries and log.** A network error, a timeout (5 s) or a status other than 2xx is retried after
+5 s, 5 min, 30 min and 2 h, each with up to 10 % jitter (the first steps of the schedule the spec
+gives as an example), then marked failed. Redirects are not followed. Pending deliveries are kept
+in memory (at most 1000, oldest dropped first; a restart loses them) and the log keeps the last
+200 deliveries.
+
+**SSRF protections.** A webhook sender that accepted visitor URLs would let anyone make the
+server call internal addresses, so on the public demo there is no way to add one. Configured URLs
+must still be `https`, carry no user name or password, and not name `localhost` or a `.local`,
+`.internal`, `.localhost`, `.localdomain`, `.home.arpa` or single-label host. At every attempt the
+host is resolved and refused if any address is loopback, private (RFC 1918, fc00::/7), link-local
+(169.254.0.0/16, which holds the cloud metadata address 169.254.169.254, and fe80::/10), carrier-grade
+NAT (100.64.0.0/10), multicast, reserved, unspecified or otherwise not global, IPv4-mapped IPv6
+included. A name can still resolve differently between the check and the connection (DNS
+rebinding): a production deployment should also send webhooks through an egress proxy that
+filters internal addresses, as the Standard Webhooks spec recommends.
+
+**Demo sink.** With `TWINSPOTTER_WEBHOOK_DEMO_SINK` on (the default) a destination `demo-sink`
+(alarms, warnings and notices) is added. Its secret is random per process and never shown. Its
+requests are built, signed and sent through the same code, but the "transport" is an in-process
+receiver that verifies the signature and timestamp like a real receiver and keeps the last 50 it
+accepted. To show the retry, it answers 503 to the first attempt of about one delivery in five
+(chosen from the message id, labelled "simulated"); its retries come after 2, 4 and 8 s. The
+dashboard's Integrations page shows these deliveries as they arrive.
+
+### Delivery lag
+
+The store records `received_at` for every event. Incidents (`/v1/incidents`, `/v1/homes/{id}`,
+the export, the MCP `fleet_incidents` tool) and `/v1/feed` items carry `received_at`,
+`delivery_lag_s` (`received_at - ts` in whole seconds, 0 if the gateway clock is ahead) and
+`delayed` (lag above `TWINSPOTTER_DELAY_THRESHOLD_S`, default 300). This is the cloud half of the
+edge uplink: a gateway that queued events while its WAN was down sends them with their original
+`ts` (`../edge/README.md`). No contract field was added.
+
+`GET /v1/fleet/delivery` counts delayed events (all types) and delayed incidents, homes affected,
+the largest lag and the 20 most recent delayed incidents; `window_hours` limits it to events
+detected that long before the fleet clock. In replay mode it also lists the simulated outages.
+
+- **`seed` command:** a file is a backfill whose delivery time is unknown, so its events count as
+  received at their own `ts` (lag 0).
+- **Live replay:** the seeded history counts as delivered on time, and live events are stamped
+  with the replay clock. `TWINSPOTTER_REPLAY_WAN_OUTAGES` (default 3) simulated outages per period
+  are chosen from the file, deterministically: each is 40 minutes for one home, starting 10 minutes
+  before one of its incidents (the first just after the lead block, the others spread over the
+  week; one home each). That home's events in the window keep their `ts` but are ingested only
+  when the window ends, in one burst, as the uplink would send its spool; the seeded history carries
+  the same late deliveries. On the showcase file this gives one alarm and two notices delivered
+  30 minutes late plus one late heartbeat per simulated week. `GET /v1/replay` lists the outages
+  (`simulated: true`), the events held now and the number delivered late. The file is unchanged.
+  Live lag is wall-clock time: at `TWINSPOTTER_REPLAY_SPEED=60` a 40-minute outage holds events
+  for 40 seconds, below the threshold, while the seeded history still shows the 30-minute lags.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TWINSPOTTER_WEBHOOKS` | unset | JSON array of webhook destinations (see above) |
+| `TWINSPOTTER_WEBHOOK_DEMO_SINK` | on | `0`: no built-in demo sink |
+| `TWINSPOTTER_DELAY_THRESHOLD_S` | `300` | Lag above which an event is `delayed` |
+| `TWINSPOTTER_REPLAY_WAN_OUTAGES` | `3` | Simulated WAN outages per replay period (`0` for none) |
+| `TWINSPOTTER_SYSLOG_HOSTNAME` | `twinspotter-fleet` | HOSTNAME field of exported syslog messages |
+
+Tests: `test_export.py` (required OCSF attributes, severity and status mapping, CEF escaping and
+parse-back, RFC 5424 header and PRI, octet framing, filters, read-only mode), `test_webhooks.py`
+(signature against a reference HMAC, tolerance, secret format, filters, OCSF payload, backoff and
+give-up, the same id on retries, the bounded log, the demo sink's verification and simulated retry,
+no way to add a destination over HTTP, redaction, 18 refused URLs (internal addresses and names, plain http, user info),
+resolution to a private address) and `test_delivery_lag.py` (lag and `delayed` on incidents, the
+feed, the fleet count and MCP; the seed backfill; outage planning; late history; the live burst;
+no webhooks for seeded history).
+
 ## Tests
 
 ```bash
