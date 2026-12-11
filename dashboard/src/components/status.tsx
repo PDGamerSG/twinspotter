@@ -31,7 +31,7 @@ export function VerdictBadge({ verdict }: { verdict: Verdict }) {
 
 /** Identifiers (BSSIDs, fingerprints, home IDs) are set in mono so they can be compared by eye. */
 export function Mono({ children, className }: { children: React.ReactNode; className?: string }) {
-  return <span className={cn("font-mono text-[0.6875rem]", className)}>{children}</span>
+  return <span className={cn("font-mono text-[12px]", className)}>{children}</span>
 }
 
 export function ApiError({ error }: { error: Error }) {
@@ -40,7 +40,8 @@ export function ApiError({ error }: { error: Error }) {
       <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} />
       <AlertTitle>Cannot reach the Fleet API</AlertTitle>
       <AlertDescription>
-        {error.message}. Start it with <code className="font-mono">python -m twinspotter_cloud serve</code> on port 8787.
+        {error.message}. The hosted demo sleeps when idle, so the first load can take up to a minute: reload the page.
+        Running locally? Start it with <code className="font-mono">python -m twinspotter_cloud serve</code> on port 8787.
       </AlertDescription>
     </Alert>
   )
@@ -48,10 +49,11 @@ export function ApiError({ error }: { error: Error }) {
 
 export function PageSkeleton() {
   return (
-    <div className="flex flex-col gap-4">
-      <div className="grid grid-cols-5 gap-4">
-        {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-24" />
+    <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading">
+      <Skeleton className="h-12 w-64" />
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <Skeleton key={i} className="h-32" />
         ))}
       </div>
       <Skeleton className="h-72" />
@@ -70,12 +72,17 @@ export function PageHeader({
   children?: React.ReactNode
 }) {
   return (
-    <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-      <div className="flex flex-col gap-0.5">
-        <h1 className="text-lg font-semibold tracking-tight">{title}</h1>
-        {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
+    <div className="mb-5 flex flex-wrap items-end justify-between gap-4 pt-4">
+      <div className="flex max-w-3xl flex-col gap-1.5">
+        <h1 className="font-display text-[34px] leading-none sm:text-[44px]">{title}</h1>
+        {description ? <p className="text-[14px] text-muted-foreground">{description}</p> : null}
       </div>
       {children}
     </div>
   )
+}
+
+/** Small grey label above a value or a block, as in the reference's property panels. */
+export function Eyebrow({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <span className={cn("text-[12px] font-medium text-muted-foreground", className)}>{children}</span>
 }
