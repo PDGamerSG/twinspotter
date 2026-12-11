@@ -18,7 +18,7 @@ Files:
   like the home), which is a notice.
 * `snapshot_open_copy.json`: flat parameters plus the `NeighboringWiFiDiagnostic()` output arguments as a USP
   Operate response returns them (relative `Result.{i}.` keys). The scan also has an open network with the home
-  SSID: a notice and a downgrade alarm.
+  SSID: a notice that carries the downgrade evidence (TR-181 data alone never raises an alarm).
 """
 from __future__ import annotations
 

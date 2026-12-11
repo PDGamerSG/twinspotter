@@ -9,13 +9,15 @@ carry enough for TwinSpotter's Ready audit and its notice tier:
 
 This module turns a snapshot of those parameters into contract events: one `readiness_report`, a notice
 (`twin_detected`, severity `warning`, `bssid_cloned` false, check `new_same_ssid_bssid`) per BSSID that advertises
-the home's network name and is not the home's, and a `downgrade_attempt` alarm when such a network offers security
-weak enough to harm a home device.
+the home's network name and is not the home's. When that network offers security weak enough to harm a home
+device, the notice also carries an `rsn_downgrade` evidence item (weight `w_rsn`, 0.7), as the frame path's notice
+does.
 
-What it cannot do. A scan result is a summary of beacons, not the frames. The frame-level twin checks (sequence
-numbers, clocks, signal geometry, element copies), spoofed deauthentication and client capture all need the
-container on the gateway; nothing here replaces them. The alarms this module can raise are therefore limited to
-harmful security downgrades seen in a scan.
+TR-181 data alone never raises an alarm. A scan result is a summary of beacons, not the frames: the frame-level twin
+checks (sequence numbers, clocks, signal geometry, element copies), spoofed deauthentication and client capture all
+need the container on the gateway, and nothing here replaces them. On the evaluated frame path a harmful-security
+advert on its own (`rsn_downgrade`, 0.7) stays below the alarm thresholds (`theta_alarm` 0.75, `theta_downgrade`
+0.8) and needs a second item of evidence, which a scan cannot supply; so the two paths agree on a notice.
 
 Data model
 ----------
@@ -335,12 +337,11 @@ class Tr181View:
 
 @dataclass
 class NoticeState:
-    """BSSIDs that already raised their notice or alarm, kept between snapshots (once per BSSID per home, ever,
+    """BSSIDs that already raised their notice, kept between snapshots (once per BSSID per home, ever,
     as on the frame path), and BSSIDs recorded with `learn`."""
     path: Optional[str]
     home_id: str
     noticed: set = field(default_factory=set)
-    alarmed: set = field(default_factory=set)
     learned: set = field(default_factory=set)
 
     @classmethod
@@ -352,14 +353,14 @@ class NoticeState:
                 d = json.load(f)
             if d.get("home_id") != home_id:
                 raise ValueError(f"state file {path} belongs to {d.get('home_id')!r}, not {home_id!r}")
-            st.noticed, st.alarmed, st.learned = (set(d.get(k) or []) for k in ("noticed", "alarmed", "learned"))
+            st.noticed, st.learned = (set(d.get(k) or []) for k in ("noticed", "learned"))
         return st
 
     def save(self) -> None:
         if not self.path:
             return
-        d = {"home_id": self.home_id, "noticed": sorted(self.noticed), "alarmed": sorted(self.alarmed),
-             "learned": sorted(self.learned), "updated_at": E.iso_ts(time.time())}
+        d = {"home_id": self.home_id, "noticed": sorted(self.noticed), "learned": sorted(self.learned),
+             "updated_at": E.iso_ts(time.time())}
         tmp = f"{self.path}.tmp"
         with open(tmp, "w") as f:
             json.dump(d, f, indent=1)
@@ -459,10 +460,11 @@ def from_snapshot(home: dict, snap: Snapshot, state: Optional[NoticeState] = Non
         events.append(E.readiness_event(h, t, **rep))
         summary["readiness"] = f"{len(rep['devices'])} devices, home score {rep['home_score']}"
 
-    # ---- notices and harmful-security alarms from the neighbour scan
+    # ---- notices from the neighbour scan (never an alarm: see the module docstring)
     status = view.scan_status()
     rows = view.scan_rows()
-    summary["notices"] = summary["alarms"] = 0
+    summary["notices"] = 0
+    summary["weak_home_bssids"] = []
     if status is not None and status != "Complete":
         summary["scan"] = f"ignored: NeighboringWiFiDiagnostic Status {status!r} (results are indeterminate)"
         rows = []
@@ -480,28 +482,26 @@ def from_snapshot(home: dict, snap: Snapshot, state: Optional[NoticeState] = Non
             continue
         sig = _int(r.get("SignalStrength"))
         label, desc, harmful = scan_security(r, mode)
-        cloned = bssid in own
-        expected = F.expected_security(mode) if mode else "home security"
-        rsn_ev = {"check": "rsn_downgrade", "witness_id": wid,
-                  "observed": f"{desc} in a neighbouring-network scan" + (f" at {sig} dBm" if sig is not None else ""),
-                  "expected": expected, "weight": P.w_rsn}
-        common = dict(t=t, ssid=ssid, subject_bssid=bssid, bssid_cloned=cloned, witnesses_total=1,
-                      witnesses_heard=[wid], attacker_fp=attacker_fingerprint(None, label, bssid, cloned),
-                      time_to_detect_ms=0, advertised_security=label, client_id=None)
-        if not cloned and bssid not in state.noticed and sig is not None and sig >= P.notice_rssi_min:
-            ev = [{"check": "new_same_ssid_bssid", "witness_id": wid,
-                   "observed": f"home SSID from a new BSSID at {sig} dBm in a neighbouring-network scan",
-                   "expected": "home SSID only from the home's access points and known neighbours",
-                   "weight": P.w_new}]
-            if harmful:
-                ev.append(rsn_ev)
-            events.append(E.incident_event(h, "twin_detected", score=P.w_new, evidence=ev, severity="warning",
-                                           **common))
-            state.noticed.add(bssid)
-            summary["notices"] += 1
-        if harmful and bssid not in state.alarmed and sig is not None and sig >= P.imp_rssi_min:
-            events.append(E.incident_event(h, "downgrade_attempt", score=P.w_rsn, evidence=[rsn_ev],
-                                           severity="critical", **common))
-            state.alarmed.add(bssid)
-            summary["alarms"] += 1
+        if bssid in own:
+            if harmful:     # a home BSSID with weak security in a scan: logged only, no event from scan data alone
+                summary["weak_home_bssids"].append({"bssid": bssid, "security": desc, "signal_dbm": sig})
+            continue
+        if bssid in state.noticed or sig is None or sig < P.notice_rssi_min:
+            continue
+        ev = [{"check": "new_same_ssid_bssid", "witness_id": wid,
+               "observed": f"home SSID from a new BSSID at {sig} dBm in a neighbouring-network scan",
+               "expected": "home SSID only from the home's access points and known neighbours",
+               "weight": P.w_new}]
+        if harmful and sig >= P.imp_rssi_min:
+            # context for the operator, as on the frame path (whose gated evidence counts from `imp_rssi_min`)
+            ev.append({"check": "rsn_downgrade", "witness_id": wid,
+                       "observed": f"{desc} in a neighbouring-network scan at {sig} dBm",
+                       "expected": F.expected_security(mode) if mode else "home security", "weight": P.w_rsn})
+        events.append(E.incident_event(
+            h, "twin_detected", t=t, ssid=ssid, subject_bssid=bssid, bssid_cloned=False, score=P.w_new,
+            witnesses_total=1, witnesses_heard=[wid], evidence=ev,
+            attacker_fp=attacker_fingerprint(None, label, bssid, False), time_to_detect_ms=0,
+            advertised_security=label, client_id=None, severity="warning"))
+        state.noticed.add(bssid)
+        summary["notices"] += 1
     return Tr181Result(events, summary)

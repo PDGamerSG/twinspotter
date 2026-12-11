@@ -93,7 +93,7 @@ def main(argv=None) -> int:
     t = sub.add_parser("tr181", help="Ready and notices from a TR-181 data model snapshot (no capture)")
     t.add_argument("--home", required=True, help="home configuration JSON")
     t.add_argument("--snapshot", required=True, help="TR-181 parameters as JSON (flat, nested or USP GetResp)")
-    t.add_argument("--state", help="JSON file of BSSIDs that already raised a notice or alarm; without it, every "
+    t.add_argument("--state", help="JSON file of BSSIDs that already raised a notice; without it, every "
                                    "run starts afresh")
     t.add_argument("--learn", action="store_true", help="record same-SSID networks in this scan as already present "
                                                         "and raise nothing for them (needs --state to persist)")
@@ -217,8 +217,12 @@ def _cmd_tr181(a) -> int:
     sm = res.summary
     print(f"TR-181 {sm['data_model']} snapshot at {sm['ts']}: SSID {sm['ssid']!r}, ModeEnabled {sm['mode_enabled']!r}"
           f" -> {sm['security_mode']} ({sm['mode_source']}); Ready: {sm['readiness']}; {sm['stations']} stations read, "
-          f"{len(sm['sta_skipped'])} skipped; scan: {sm['scan']}; {sm['notices']} notices, {sm['alarms']} alarms"
+          f"{len(sm['sta_skipped'])} skipped; scan: {sm['scan']}; {sm['notices']} notices "
+          "(scan data alone never raises an alarm)"
           + (f" -> {a.out}" if a.out else ""), file=sys.stderr)
+    for w in sm["weak_home_bssids"]:
+        print(f"  home BSSID {w['bssid']} seen in the scan with {w['security']}: check the access point",
+              file=sys.stderr)
     for s in sm["sta_skipped"]:
         print(f"  skipped station {s['mac'] or '?'}: {s['reason']}", file=sys.stderr)
     return 1 if len(good) != len(res.events) else 0

@@ -236,12 +236,19 @@ def test_unmapped_mode_falls_back_to_the_home_configuration_or_skips_ready(home)
     assert by_type(res.events, "readiness_report")[0]["security_mode"] == "WPA2"
 
 
-# ------------------------------------------------------------------ notices and alarms
+# ------------------------------------------------------------------ notices (scan data never raises an alarm)
+
+def checks(ev):
+    return [e["check"] for e in ev["evidence"]]
+
+
+def no_alarm(events):
+    return by_type(events, "downgrade_attempt") == [] and by_type(events, "twin_detected", "critical") == []
 
 def test_first_snapshot_has_no_notice(home):
     res = run(home, "snapshot_home.json")
     # own mesh node, a known neighbour and a same-name network below the gate: nothing
-    assert by_type(res.events, "twin_detected") == [] and by_type(res.events, "downgrade_attempt") == []
+    assert by_type(res.events, "twin_detected") == [] and no_alarm(res.events)
 
 
 def test_notice_once_per_bssid_across_snapshots(home, tmp_path):
@@ -276,24 +283,26 @@ def test_notice_gate_is_the_frame_paths(home):
     assert [e["subject_bssid"] for e in by_type(res.events, "twin_detected")] == [OPEN]
 
 
-def test_open_copy_raises_a_notice_and_a_downgrade_alarm(home, tmp_path):
+def test_open_copy_raises_a_notice_carrying_the_downgrade_evidence_not_an_alarm(home, tmp_path):
     state = T.NoticeState.load(tmp_path / "state.json", home["home_id"])
     for name in ("snapshot_home.json", "snapshot_neighbour.json"):
         run(home, name, state=state)
     res = run(home, "snapshot_open_copy.json", state=state)
+    assert no_alarm(res.events)
     (n,) = by_type(res.events, "twin_detected")
-    assert n["subject_bssid"] == OPEN and n["severity"] == "warning"
-    assert [e["check"] for e in n["evidence"]] == ["new_same_ssid_bssid", "rsn_downgrade"]
-    (a,) = by_type(res.events, "downgrade_attempt")
-    assert a["severity"] == "critical" and a["subject_bssid"] == OPEN and a["bssid_cloned"] is False
-    assert a["advertised_security"] == "OPEN"
-    assert [e["check"] for e in a["evidence"]] == ["rsn_downgrade"]
-    assert a["evidence"][0]["expected"] == "WPA3-transition, PMF capable"
+    assert n["subject_bssid"] == OPEN and n["severity"] == "warning" and n["bssid_cloned"] is False
+    assert n["advertised_security"] == "OPEN" and n["score"] == Params().w_new
+    assert checks(n) == ["new_same_ssid_bssid", "rsn_downgrade"]
+    rsn = n["evidence"][1]
+    assert rsn["weight"] == Params().w_rsn == 0.7
+    assert rsn["expected"] == "WPA3-transition, PMF capable"
+    # on the frame path this item alone stays below both alarm thresholds
+    assert Params().w_rsn < Params().theta_alarm and Params().w_rsn < Params().theta_downgrade
     again = run(home, "snapshot_open_copy.json", state=state)
     assert again.events == by_type(again.events, "readiness_report")
 
 
-@pytest.mark.parametrize("mode, sec, enc, alarm", [
+@pytest.mark.parametrize("mode, sec, enc, harmful", [
     ("WPA3-Personal-Transition", "None", "", True),
     ("WPA3-Personal-Transition", "WEP", "", True),
     ("WPA3-Personal-Transition", "WPA", "TKIP", True),
@@ -305,24 +314,25 @@ def test_open_copy_raises_a_notice_and_a_downgrade_alarm(home, tmp_path):
     ("WPA3-Personal", "WPA2-PSK-WPA3-SAE", "AES", False),
     ("WPA2-Personal", "WPA2", "AES", False),
 ])
-def test_only_harmful_security_raises_an_alarm(home, mode, sec, enc, alarm):
+def test_only_harmful_security_adds_the_downgrade_evidence(home, mode, sec, enc, harmful):
     res = run(home, flat_with_scan([row(NEW, sec=sec, enc=enc, sig=-60)], mode=mode))
-    assert len(by_type(res.events, "twin_detected")) == 1
-    assert len(by_type(res.events, "downgrade_attempt")) == (1 if alarm else 0)
+    assert no_alarm(res.events)
+    (n,) = by_type(res.events, "twin_detected")
+    assert n["severity"] == "warning"
+    assert checks(n) == (["new_same_ssid_bssid", "rsn_downgrade"] if harmful else ["new_same_ssid_bssid"])
 
 
-def test_alarm_gate_is_the_frame_paths(home):
+def test_downgrade_evidence_gate_is_the_frame_paths(home):
     weak = int(Params().imp_rssi_min) - 1
     res = run(home, flat_with_scan([row(OPEN, sec="None", enc="", sig=weak)]))
-    assert len(by_type(res.events, "twin_detected")) == 1
-    assert by_type(res.events, "downgrade_attempt") == []
+    (n,) = by_type(res.events, "twin_detected")
+    assert checks(n) == ["new_same_ssid_bssid"]
 
 
-def test_open_network_on_a_home_bssid_is_an_alarm_on_a_cloned_bssid(home):
+def test_open_network_on_a_home_bssid_is_logged_not_raised(home):
     res = run(home, flat_with_scan([row(GW, sec="None", enc="", sig=-50), row(NODE, sig=-55)]))
-    assert by_type(res.events, "twin_detected") == []
-    (a,) = by_type(res.events, "downgrade_attempt")
-    assert a["bssid_cloned"] is True and a["subject_bssid"] == GW
+    assert res.events == by_type(res.events, "readiness_report")
+    assert [w["bssid"] for w in res.summary["weak_home_bssids"]] == [GW]
 
 
 def test_incomplete_scan_is_ignored(home):
@@ -354,7 +364,8 @@ def test_all_events_pass_the_contract_validator(home, tmp_path):
     seen = []
     for name in ("snapshot_home.json", "snapshot_neighbour.json", "snapshot_open_copy.json"):
         seen += run(home, name, state=state).events
-    assert {e["type"] for e in seen} == {"readiness_report", "twin_detected", "downgrade_attempt"}
+    assert {e["type"] for e in seen} == {"readiness_report", "twin_detected"}
+    assert no_alarm(seen)
     for ev in seen:
         assert E.validate_event(ev) == [], ev
 
@@ -383,13 +394,14 @@ def test_cli_end_to_end_with_state_out_and_uplink(tmp_path):
         kinds = [sorted((e["type"], e["severity"]) for e in evs) for evs in outs]
         assert kinds == [[("readiness_report", "info")],
                          [("readiness_report", "info"), ("twin_detected", "warning")],
-                         [("downgrade_attempt", "critical"), ("readiness_report", "info"),
-                          ("twin_detected", "warning")]]
+                         [("readiness_report", "info"), ("twin_detected", "warning")]]
+        assert checks(outs[2][1] if outs[2][1]["type"] == "twin_detected" else outs[2][0]) == \
+            ["new_same_ssid_bssid", "rsn_downgrade"]
         sent = [e for evs in outs for e in evs]
         assert cloud.wait_for(lambda: len(cloud.store) == len(sent))
         assert set(cloud.store) == {e["event_id"] for e in sent}
         st = json.loads(state.read_text())
-        assert st["home_id"] == "home-0042" and st["noticed"] == sorted([NEW, OPEN]) and st["alarmed"] == [OPEN]
+        assert st["home_id"] == "home-0042" and st["noticed"] == sorted([NEW, OPEN]) and "alarmed" not in st
     finally:
         cloud.stop()
 
@@ -402,4 +414,5 @@ def test_cli_needs_an_output(tmp_path):
 def test_encryption_mode_may_be_a_json_list(home):
     snap = flat_with_scan([row(NEW, sec="WPA2", sig=-60)])
     snap["Device.WiFi.NeighboringWiFiDiagnostic.Result.1.EncryptionMode"] = ["TKIP"]
-    assert len(by_type(run(home, snap).events, "downgrade_attempt")) == 1
+    (n,) = by_type(run(home, snap).events, "twin_detected")
+    assert checks(n) == ["new_same_ssid_bssid", "rsn_downgrade"]
