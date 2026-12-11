@@ -22,6 +22,17 @@ import {
   type Point,
   type RadioParams,
 } from "@/lib/radio"
+import {
+  ROOM_LABEL,
+  WALL,
+  coveredLabels,
+  placeLabels,
+  textBox,
+  type Box,
+  type LabelDevice,
+  type Obstacle,
+  type Spot,
+} from "@/lib/plan-labels"
 import { cn } from "@/lib/utils"
 
 /** Pixels per metre in the SVG's own units. */
@@ -193,8 +204,43 @@ function Walls({ params }: { params: RadioParams }) {
   )
 }
 
-function Labels({ params }: { params: RadioParams }) {
+/** Where the room and outside labels sit, so device labels can avoid them and cover them knowingly. */
+function roomLabels(params: RadioParams, narrow: boolean) {
   const { roomW, roomH } = params.plan
+  const rooms = ROOMS.flatMap((row, j) =>
+    row.map((name, i) => ({
+      key: `${i}-${j}`,
+      text: name,
+      x: px(i * roomW) + 10,
+      y: py(j * roomH) + 22,
+      anchor: "start" as const,
+      size: 14,
+      room: true,
+    }))
+  )
+  const outside = OUTSIDE.map((o) => ({
+    key: `${o.label}-${o.x}-${o.y}`,
+    text: o.label,
+    x: px(o.x),
+    y: py(o.y),
+    anchor: "middle" as const,
+    size: narrow ? 19 : 15,
+    room: false,
+  }))
+  // room names are hidden on narrow screens
+  return [...(narrow ? [] : rooms), ...outside].map((l) => ({
+    ...l,
+    box: textBox(l.x, l.y, l.anchor, l.text, l.size),
+  }))
+}
+
+function Labels({
+  labels,
+  faded,
+}: {
+  labels: ReturnType<typeof roomLabels>
+  faded: Set<number>
+}) {
   return (
     <g
       pointerEvents="none"
@@ -202,31 +248,70 @@ function Labels({ params }: { params: RadioParams }) {
       fontSize={14}
       fontWeight={500}
     >
-      {ROOMS.flatMap((row, j) =>
-        row.map((name, i) => (
-          <text
-            key={`${i}-${j}`}
-            x={px(i * roomW) + 10}
-            y={py(j * roomH) + 22}
-            className="max-sm:hidden"
-          >
-            {name}
-          </text>
-        ))
-      )}
-      {OUTSIDE.map((o) => (
+      {labels.map((l, i) => (
         <text
-          key={`${o.label}-${o.x}-${o.y}`}
-          x={px(o.x)}
-          y={py(o.y)}
-          textAnchor="middle"
-          fontSize={15}
-          className="max-sm:[font-size:19px]"
+          key={l.key}
+          x={l.x}
+          y={l.y}
+          textAnchor={l.anchor}
+          fontSize={l.room ? undefined : 15}
+          className={cn(
+            "transition-opacity duration-200",
+            l.room ? "max-sm:hidden" : "max-sm:[font-size:19px]"
+          )}
+          opacity={faded.has(i) ? 0.2 : 1}
         >
-          {o.label}
+          {l.text}
         </text>
       ))}
     </g>
+  )
+}
+
+/** The walls as thin boxes; a device label crossing one is hard to read. */
+function wallObstacles(params: RadioParams): Obstacle[] {
+  const { roomW, roomH } = params.plan
+  const out: Obstacle[] = []
+  const v = (x: number, h: number) =>
+    out.push({
+      box: {
+        x0: px(x) - h,
+        y0: py(0) - h,
+        x1: px(x) + h,
+        y1: py(FLAT.height) + h,
+      },
+      weight: WALL,
+    })
+  const hz = (y: number, h: number) =>
+    out.push({
+      box: {
+        x0: px(0) - h,
+        y0: py(y) - h,
+        x1: px(FLAT.width) + h,
+        y1: py(y) + h,
+      },
+      weight: WALL,
+    })
+  for (let k = 1; k * roomW < FLAT.width - 1e-9; k++) v(k * roomW, 2)
+  for (let k = 1; k * roomH < FLAT.height - 1e-9; k++) hz(k * roomH, 2)
+  v(0, 3)
+  v(FLAT.width, 3)
+  hz(0, 3)
+  hz(FLAT.height, 3)
+  return out
+}
+
+/** True below Tailwind's `sm` breakpoint, where device glyphs and labels are drawn half as large again. */
+function useNarrow(): boolean {
+  const query = "(width < 40rem)"
+  return React.useSyncExternalStore(
+    (cb) => {
+      const m = window.matchMedia(query)
+      m.addEventListener("change", cb)
+      return () => m.removeEventListener("change", cb)
+    },
+    () => window.matchMedia(query).matches,
+    () => false
   )
 }
 
@@ -331,6 +416,32 @@ const LABEL_DY: Record<DeviceId, number> = {
   twin: 33,
 }
 
+const LABEL_SIZE = 16
+const NARROW_SCALE = 1.5
+
+/** Each glyph's extent around its centre (see DeviceGlyph). */
+const GLYPH: Record<DeviceId, Box> = {
+  gateway: { x0: -20, y0: -13, x1: 20, y1: 13 },
+  node1: { x0: -15, y0: -15, x1: 15, y1: 15 },
+  node2: { x0: -15, y0: -15, x1: 15, y1: 15 },
+  victim: { x0: -10, y0: -15, x1: 10, y1: 15 },
+  twin: { x0: -19, y0: -13, x1: 19, y1: 13 },
+}
+
+/** The hearing chip above a witness (see HearingChip). */
+const CHIP: Box = { x0: -27, y0: -48, x1: 27, y1: -24 }
+
+/** Label spots in order of preference: below, right, left, above (above the chip for a witness). */
+function spots(id: DeviceId, witness: boolean): Spot[] {
+  const g = GLYPH[id]
+  return [
+    { x: 0, y: LABEL_DY[id], anchor: "middle" },
+    { x: g.x1 + 7, y: 5.5, anchor: "start" },
+    { x: g.x0 - 7, y: 5.5, anchor: "end" },
+    { x: 0, y: witness ? CHIP.y0 - 6 : g.y0 - 8, anchor: "middle" },
+  ]
+}
+
 export function ExplorerPlan({
   params,
   positions,
@@ -371,6 +482,48 @@ export function ExplorerPlan({
 
   const devices: DeviceId[] = ["victim", ...results.map((r) => r.id), "twin"]
   const byId = new Map(results.map((r) => [r.id, r]))
+
+  const narrow = useNarrow()
+  const k = narrow ? NARROW_SCALE : 1
+  const rooms = React.useMemo(
+    () => roomLabels(params, narrow),
+    [params, narrow]
+  )
+  const walls = React.useMemo(() => wallObstacles(params), [params])
+  // Witnesses claim their label spots first, then the victim, then the twin.
+  const { labels, faded } = React.useMemo(() => {
+    const order: DeviceId[] = [...results.map((r) => r.id), "victim", "twin"]
+    const items: LabelDevice[] = order.map((id) => {
+      const witness = id !== "victim" && id !== "twin"
+      return {
+        id,
+        cx: px(positions[id][0]),
+        cy: py(positions[id][1]),
+        text: DEVICE_LABEL[id],
+        glyph: GLYPH[id],
+        chip: witness ? CHIP : undefined,
+        spots: spots(id, witness),
+      }
+    })
+    const placed = placeLabels(items, {
+      scale: k,
+      fontSize: LABEL_SIZE,
+      bounds: { x0: 0, y0: 0, x1: W, y1: H },
+      obstacles: [
+        ...walls,
+        ...rooms.map((r) => ({ box: r.box, weight: ROOM_LABEL })),
+      ],
+    })
+    return {
+      labels: placed,
+      faded: coveredLabels(
+        rooms.map((r) => r.box),
+        items,
+        placed,
+        k
+      ),
+    }
+  }, [positions, results, k, rooms, walls])
 
   const onKey = (id: DeviceId) => (e: React.KeyboardEvent) => {
     const step = e.shiftKey ? 1 : 0.25
@@ -444,7 +597,7 @@ export function ExplorerPlan({
         ))}
 
         <Walls params={params} />
-        <Labels params={params} />
+        <Labels labels={rooms} faded={faded} />
 
         {/* the twin's link to each witness, drawn by whether the witness hears it */}
         <g pointerEvents="none">
@@ -527,9 +680,10 @@ export function ExplorerPlan({
                 ) : null}
                 <DeviceGlyph id={id} state={r?.state} />
                 <text
-                  y={LABEL_DY[id]}
-                  textAnchor="middle"
-                  fontSize={16}
+                  x={labels.get(id)?.spot.x ?? 0}
+                  y={labels.get(id)?.spot.y ?? LABEL_DY[id]}
+                  textAnchor={labels.get(id)?.spot.anchor ?? "middle"}
+                  fontSize={LABEL_SIZE}
                   fontWeight={650}
                   className="fill-foreground"
                   paintOrder="stroke"
