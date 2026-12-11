@@ -225,7 +225,7 @@ function Stacked({ id }: { id: string }) {
       <Flow d="M180 392 V410 H94 V428" marker={marker} />
       <Flow d="M180 410 H266 V428" marker={marker} />
       <Box x={8} y={432} w={168} h={98} title="Dashboard" lines={["Fleet, homes,", "campaigns, health"]} />
-      <Box x={184} y={432} w={168} h={98} title="MCP server" lines={["11 read-only", "tools"]} />
+      <Box x={184} y={432} w={168} h={98} title="MCP server" lines={["12 read-only", "tools"]} />
       <Flow d="M180 410 V545 H94 V556" marker={marker} />
       <Flow d="M180 545 H266 V556" marker={marker} />
       <Box x={8} y={560} w={168} h={98} title="Webhooks, exports" lines={["Signed webhooks", "OCSF, CEF, syslog"]} />
