@@ -322,3 +322,22 @@ def test_erase_and_export_are_rate_limited(store, monkeypatch):
 
 def test_erase_unknown_home_is_404(store):
     assert app_for(store).post("/v1/homes/home-9999/erase", json={"confirm": "home-9999"}).status_code == 404
+
+
+def test_erase_and_export_cover_household_links(store):
+    from twinspotter_cloud import household
+
+    store.ingest([twin(home_id="home-0001", severity="warning", bssid_cloned=False)])
+    with store.transaction() as cur:
+        cur.executescript(household.SCHEMA_SQL + privacy.ERASURE_SQL)
+        cur.execute(
+            "INSERT INTO household_prompts VALUES (?,?,?,?,?,?,?,?,?)",
+            ("ev-x", "home-0001", "hash-x", "2026-12-11T10:00:00Z", "2026-12-14T10:00:00Z", 0.0, None, None, None),
+        )
+    assert privacy._counts(store, "home-0001")["household_prompts"] == 1
+    assert privacy.erase_home(store, "home-0001", dry_run=True)["counts"]["household_prompts"] == 1
+    assert store.scalar("SELECT COUNT(*) FROM household_prompts") == 1
+    done = privacy.erase_home(store, "home-0001", dry_run=False)
+    assert done["counts"]["household_prompts"] == 1
+    assert store.scalar("SELECT COUNT(*) FROM household_prompts") == 0
+    assert "household_prompts" in privacy.TABLES

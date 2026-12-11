@@ -405,6 +405,18 @@ TABLES: dict[str, dict[str, Any]] = {
             "body": "Translated explanation (derived from the event).", "created_at": "When.",
         },
     },
+    "household_prompts": {
+        "purpose": "Household confirmation links for notices and the household's answer.",
+        "retention": "Pruned a week after the link expires; removed by erase. On the read-only demo links live "
+                     "in memory per browser session and are never written here.",
+        "columns": {
+            "event_id": "Notice the link is about.", "home_id": "Home id.",
+            "token_hash": "SHA-256 of the link token; the token itself is never stored.",
+            "issued_at": "When the link was issued.", "expires_at": "When it expires.",
+            "expires_epoch": "Expiry as a number.", "answer": "The household's answer, if any.",
+            "answered_at": "When it answered.", "outcome": "What the answer did (allowlisted, flagged, recorded).",
+        },
+    },
     "assistant_usage": {
         "purpose": "Daily count of operator assistant requests, for the daily cap.",
         "retention": "Kept; holds no personal data (a date and a number).",
@@ -496,6 +508,10 @@ def _receipts(store: Store, home_id: str | None = None, limit: int = 200) -> lis
     return [{**r, "counts": json.loads(r["counts"])} for r in rows]
 
 
+def _has_table(store: Store, name: str) -> bool:
+    return bool(store.scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)))
+
+
 def _counts(store: Store, home_id: str) -> dict[str, Any]:
     by_type = {r["type"]: r["n"] for r in store.rows(
         "SELECT type, COUNT(*) AS n FROM events WHERE home_id = ? GROUP BY type ORDER BY type", (home_id,))}
@@ -508,6 +524,8 @@ def _counts(store: Store, home_id: str) -> dict[str, Any]:
         "translations": store.scalar(
             "SELECT COUNT(*) FROM translations WHERE event_id IN (SELECT event_id FROM events WHERE home_id = ?)",
             (home_id,)) or 0,
+        "household_prompts": (store.scalar("SELECT COUNT(*) FROM household_prompts WHERE home_id = ?", (home_id,))
+                              or 0) if _has_table(store, "household_prompts") else 0,
     }
 
 
@@ -530,13 +548,16 @@ def export_home(store: Store, q: Queries, home_id: str) -> dict[str, Any] | None
         "home_id": home_id,
         "generated_at": format_utc(datetime.now(timezone.utc).replace(microsecond=0)),
         "note": "Everything the Fleet service holds for this home: every stored event as received, operator "
-                "triage (which includes the allowlist), cached translations and erase receipts. No other table "
+                "triage (which includes the allowlist), household confirmation links (token hashes only), cached translations and erase receipts. No other table "
                 "holds data about the home.",
         "counts": counts,
         "events": store.query("SELECT body, ts FROM events WHERE home_id = ? ORDER BY ts_epoch, event_id", (home_id,)),
         "triage": store.triage_rows(home_id),
         "allowlist": allowlist,
         "translations": translations,
+        "household_prompts": store.rows(
+            "SELECT event_id, issued_at, expires_at, answer, answered_at, outcome FROM household_prompts "
+            "WHERE home_id = ? ORDER BY issued_at", (home_id,)) if _has_table(store, "household_prompts") else [],
         "erasure_receipts": receipts,
     }
 
@@ -554,6 +575,7 @@ def erase_home(store: Store, home_id: str, *, dry_run: bool, actor: str = "opera
         "erased_at": format_utc(datetime.now(timezone.utc).replace(microsecond=0)),
         "actor": actor,
     }
+    household = _has_table(store, "household_prompts")
     with store.transaction() as cur:
         done = {
             "translations": cur.execute(
@@ -562,6 +584,8 @@ def erase_home(store: Store, home_id: str, *, dry_run: bool, actor: str = "opera
             "allowlist_entries": counts["allowlist_entries"],
             "triage": cur.execute("DELETE FROM triage WHERE home_id = ?", (home_id,)).rowcount,
             "events_by_type": counts["events_by_type"],
+            "household_prompts": cur.execute("DELETE FROM household_prompts WHERE home_id = ?", (home_id,)).rowcount
+            if household else 0,
             "events": cur.execute("DELETE FROM events WHERE home_id = ?", (home_id,)).rowcount,
         }
         cur.execute("INSERT INTO erasure_log VALUES (?,?,?,?,?)",
