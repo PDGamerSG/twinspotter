@@ -21,6 +21,8 @@ Each part has its own README with install and run commands.
 
 https://twinspotter.pallabdas.me shows the fleet dashboard on simulated data. It is read-only. The free hosting tier sleeps when idle, so the first load can take about 50 seconds.
 
+The live service replays a simulated week of 134 homes in 8 buildings (`bench/results/showcase_events.jsonl`, made by the edge engine on simulator captures; see `bench/results/showcase.md`). On each start it loads the week as history ending at the current time, then keeps replaying it with current timestamps, starting with a campaign that reaches four homes of one building within an hour. None of it is real traffic. The same read-only MCP tools that operator agents use are served at https://twinspotter.pallabdas.me/mcp (see `cloud/README.md`).
+
 ## Results so far
 
 All detection results come from simulation, not from radio hardware. Thresholds were frozen on development seeds before the evaluation seeds (4000-4149, 150 runs per scenario) were run once.
