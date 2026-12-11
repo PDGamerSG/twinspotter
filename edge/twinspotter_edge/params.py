@@ -5,7 +5,7 @@ Two groups:
 * Witness gates (`window_s` .. `w_client`): fixed by design from the physics of
   the checks (frame rates, timestamp resolution, signal variation). They were
   set before tuning and checked on development seeds only.
-* Consensus thresholds (`theta`, `theta_foreign`, `theta_downgrade`, `imp_rssi_min`): tuned on
+* Consensus thresholds (`theta`, `theta_alarm`, `theta_downgrade`, `imp_rssi_min`): tuned on
   development seeds by `bench.run`, then frozen. The defaults below are the
   frozen values; `bench/results/frozen_params.json` records the tuning run.
 """
@@ -14,7 +14,7 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, fields
 
-TUNED = ("theta", "theta_foreign", "theta_downgrade", "imp_rssi_min")
+TUNED = ("theta", "theta_alarm", "theta_downgrade", "imp_rssi_min")
 
 
 @dataclass
@@ -49,7 +49,6 @@ class Params:
     ie_min_in: int = 2
     ie_min_alt: int = 2
     w_ie: float = 0.4
-    w_ie_foreign: float = 0.3
     # signal strength, one witness
     rssi_delta_db: float = 6.0
     rssi_k: float = 3.5
@@ -74,20 +73,31 @@ class Params:
     # unknown BSSID with the home SSID
     imp_min_frames: int = 5
     imp_floor_dbm: float = -88.0
-    w_imp: float = 0.6
     # own-BSSID twins (added 2026-12-11): copy of the home's elements, stronger than every learned neighbour
     copy_min: float = 0.6
     w_copy: float = 0.5
     nb_min_frames: int = 10
     prox_margin_db: float = 3.0
     w_prox: float = 0.4
+    # two tiers for twins with their own BSSID (added 2026-12-11, design section 14)
+    notice_rssi_min: float = -80.0   # notice gate: fixed by design, not tuned (notices are not tuned away)
+    w_new: float = 0.6               # score of a notice (never counts towards an alarm)
+    # deauthentication in a home access point's name that it did not send: a neighbour cannot produce it, so it has
+    # the weight of the strongest single item (0.8 in the first development tuning, which left it below theta_alarm)
+    w_deauth: float = 0.9
+    deauth_min_frames: int = 1
+    w_capture: float = 0.6           # a home client joins the unknown BSSID and stays
+    w_capture_deauth: float = 0.9    # ... within `deauth_link_s` after a spoofed deauthentication
+    capture_confirm_s: float = 15.0  # a client that comes back within this time tried and returned
+    deauth_link_s: float = 10.0
+    foreign_active_s: float = 60.0   # spoofed deauthentication is attributed to an unknown BSSID heard this recently
     # security
     rsn_min_frames: int = 2
     w_rsn: float = 0.7
     w_client: float = 0.5
     # consensus (tuned on development seeds, then frozen)
     theta: float = 0.6
-    theta_foreign: float = 0.95   # twins with a BSSID that is not one of the home's
+    theta_alarm: float = 0.75     # alarm on a twin with its own BSSID (evidence of harm)
     theta_downgrade: float = 0.8
     imp_rssi_min: float = -73.0
     crit_score: float = 0.9

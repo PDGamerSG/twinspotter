@@ -8,9 +8,16 @@
   indications: score = 1 - prod(1 - w).
 * Twin checks and downgrade checks are scored separately and give
   `twin_detected` and `downgrade_attempt` events. A twin that uses one of the home's
-  BSSIDs is decided with `theta`; a twin with a BSSID of its own with `theta_foreign`
-  (its evidence is shared with innocent same-SSID neighbours, so it needs its own bar).
-* One event per type per incident. An incident ends after `incident_quiet_s`
+  BSSIDs is decided with `theta`.
+* A BSSID of its own that advertises the home SSID is handled in two tiers
+  (design section 14). From the radio alone it cannot be told from a same-name
+  neighbour, so its first sight after learning raises one **notice**: a
+  `twin_detected` event with severity `warning` and `bssid_cloned` false, once per
+  BSSID per home, ever. An **alarm** (severity `critical`) needs evidence of harm
+  (`spoofed_deauth`, `client_capture`, `rsn_downgrade`, `element_copy`) scored
+  against `theta_alarm`. A notice that escalates keeps its notice; the alarm is a
+  separate event.
+* One alarm event per type per incident. An incident ends after `incident_quiet_s`
   without evidence.
 
 The cross-witness form of `rssi_geometry` is computed here: the same frame
@@ -26,7 +33,8 @@ from typing import Optional
 from . import events as E
 from . import features as F
 from .params import Params
-from .witness import DOWNGRADE_CHECKS, TWIN_CHECKS, Evidence, HomeState, Witness
+from .witness import (DOWNGRADE_CHECKS, HARM_CHECKS, NOTICE_CHECKS, NOTICE_CONTEXT, TWIN_CHECKS, Evidence,
+                      HomeState, Witness)
 
 
 class Incident:
@@ -68,6 +76,7 @@ class Consensus:
         self.P = P
         self.buf: deque = deque()
         self.incidents: dict[str, Incident] = {}
+        self.noticed: set[str] = set()        # BSSIDs that already raised their notice (once per home, ever)
         self.decisions: list[dict] = []
 
     # ------------------------------------------------------------------ evidence
@@ -130,7 +139,30 @@ class Consensus:
         return out
 
     # ------------------------------------------------------------------ decisions
-    def decide(self, now: float) -> list[dict]:
+    def classify(self, subject: str, items: list[Evidence]) -> list[tuple]:
+        """Alarm candidates for one subject: [(class, event type, score, evidence used)].
+        Class "C": twin on a home BSSID (`theta`); "F": twin with a BSSID of its own, evidence of harm only
+        (`theta_alarm`); "D": downgrade (`theta_downgrade`)."""
+        if subject in self.state.bssids:
+            twin = [e for e in items if e.check in TWIN_CHECKS]
+            out = [("C", "twin_detected", _score(twin), twin)]
+        else:
+            harm = [e for e in items if e.check in HARM_CHECKS]
+            out = [("F", "twin_detected", _score(harm), harm)]
+        dg = [e for e in items if e.check in DOWNGRADE_CHECKS]
+        out.append(("D", "downgrade_attempt", _score(dg), dg))
+        return out
+
+    def threshold(self, cls: str) -> float:
+        return {"C": self.P.theta, "F": self.P.theta_alarm, "D": self.P.theta_downgrade}[cls]
+
+    def notice_items(self, subject: str, items: list[Evidence]) -> list[Evidence]:
+        """Evidence for a notice, if this subject is due one (unknown BSSID, first time in this home)."""
+        if subject in self.state.bssids or subject in self.noticed:
+            return []
+        return [e for e in items if e.check in NOTICE_CHECKS]
+
+    def _gather(self, now: float) -> dict[str, list[Evidence]]:
         P = self.P
         while self.buf and self.buf[0].t < now - P.evidence_window_s:
             self.buf.popleft()
@@ -140,29 +172,36 @@ class Consensus:
                 by_subject.setdefault(e.subject, []).append(e)
         for s in [s for s, inc in self.incidents.items() if now - inc.last_t > P.incident_quiet_s]:
             del self.incidents[s]
+        return by_subject
+
+    def _incident(self, subject: str, items: list[Evidence], now: float) -> Incident:
+        inc = self.incidents.get(subject)
+        if inc is None:
+            inc = self.incidents[subject] = Incident(subject, now)
+        inc.last_t = max(inc.last_t, max(e.t for e in items))
+        inc.first_t = min(inc.first_t, min(e.first_t for e in items))
+        inc.witnesses.update(e.witness_id for e in items)
+        return inc
+
+    def decide(self, now: float) -> list[dict]:
         out = []
-        for subject, items in by_subject.items():
-            inc = self.incidents.get(subject)
-            if inc is None:
-                inc = self.incidents[subject] = Incident(subject, now)
-            inc.last_t = max(inc.last_t, max(e.t for e in items))
-            inc.first_t = min(inc.first_t, min(e.first_t for e in items))
-            inc.witnesses.update(e.witness_id for e in items)
-            twin = [e for e in items if e.check in TWIN_CHECKS]
-            dg = [e for e in items if e.check in DOWNGRADE_CHECKS]
-            ts, ds = _score(twin), _score(dg)
-            thr = P.theta if subject in self.state.bssids else P.theta_foreign
-            if ts >= thr and "twin_detected" not in inc.emitted:
-                inc.emitted.add("twin_detected")
-                out.append(self._event("twin_detected", now, inc, twin, items, ts))
-            if ds >= P.theta_downgrade and "downgrade_attempt" not in inc.emitted:
-                inc.emitted.add("downgrade_attempt")
-                out.append(self._event("downgrade_attempt", now, inc, dg, items, ds))
+        for subject, items in self._gather(now).items():
+            inc = self._incident(subject, items, now)
+            notice = self.notice_items(subject, items)
+            if notice:
+                self.noticed.add(subject)
+                ctx = [e for e in items if e.check in NOTICE_CONTEXT]
+                out.append(self._event("twin_detected", now, inc, notice + ctx, items, _score(notice),
+                                       severity="warning", ttd_from=notice))
+            for cls, etype, score, used in self.classify(subject, items):
+                if score >= self.threshold(cls) and etype not in inc.emitted:
+                    inc.emitted.add(etype)
+                    out.append(self._event(etype, now, inc, used, items, score))
         self.decisions.extend(out)
         return out
 
     def _event(self, etype: str, now: float, inc: Incident, used: list[Evidence], all_items: list[Evidence],
-               score: float) -> dict:
+               score: float, severity: Optional[str] = None, ttd_from: Optional[list] = None) -> dict:
         best: dict = {}
         for e in used:
             k = (e.check, e.witness_id)
@@ -173,6 +212,9 @@ class Consensus:
         cloned = subject in self.state.bssids
         fp = _mode([e.fp for e in all_items if e.check != "client_downgrade"])
         sec = _mode([e.security for e in used]) or _mode([e.security for e in all_items])
+        if severity is None:
+            # an alarm on a BSSID that is not the home's is always critical: warning is reserved for notices
+            severity = "critical" if (score >= self.P.crit_score or not cloned) else "warning"
         if etype == "downgrade_attempt":
             sec = _mode([e.security for e in used if e.check == "rsn_downgrade"]) or sec
         client = _mode([e.client for e in used if e.client])
@@ -182,8 +224,8 @@ class Consensus:
             witnesses_total=len(self.witnesses), witnesses_heard=sorted(inc.witnesses),
             evidence=[e.as_contract() for e in evidence],
             attacker_fp=attacker_fingerprint(fp, sec, subject, cloned),
-            time_to_detect_ms=(now - min(e.first_t for e in used)) * 1000.0,
+            time_to_detect_ms=(now - min(e.first_t for e in (ttd_from or used))) * 1000.0,
             advertised_security=sec or "UNKNOWN",
             client_id=E.hashed_id(home["home_id"], client) if client else None,
-            severity="critical" if score >= self.P.crit_score else "warning",
+            severity=severity,
         )

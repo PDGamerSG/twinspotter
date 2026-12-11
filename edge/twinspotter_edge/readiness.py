@@ -132,6 +132,9 @@ def build_plan(devices: list, mode: str) -> list:
             k = len(trans)
             detail += f" after checking {k} device{'s' if k != 1 else ''} that still need transition mode"
         plan.append({"action": "set_wpa3_only", "detail": detail})
+    plan.append({"action": "enable_transition_disable",
+                 "detail": "Turn on Transition Disable so devices refuse a WPA2 copy of this network "
+                           "(last step: check that every device supports it first)"})
     for i, p in enumerate(plan, 1):
         p["step"] = i
     return [{"step": p["step"], "action": p["action"], "detail": p["detail"]} for p in plan]

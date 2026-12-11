@@ -3,8 +3,15 @@
 Frames are routed to tracks:
 
 * one track per home BSSID (the home's own access points), with a learned profile;
-* one track per unknown BSSID that advertises the home SSID;
-* association requests to home BSSIDs go to Ready and to the client-downgrade check.
+* one track per unknown BSSID that advertises the home SSID (twins with a BSSID of
+  their own, and same-name neighbours): a notice on first sight after learning,
+  and evidence of harm for an alarm;
+* association requests to home BSSIDs go to Ready and to the client-downgrade check;
+  a home client associating with an unknown same-SSID BSSID and staying there is
+  a client capture;
+* deauthentication and disassociation frames that carry a home BSSID as sender are
+  checked against what the access point sends: the access point's own witness
+  never receives its own frames, and other witnesses know its sequence counter.
 
 Each observation of a home BSSID is labelled against the profile when it
 arrives (sequence continuity, clock residual, signal level, element fingerprint,
@@ -26,9 +33,14 @@ from .params import Params
 from .profile import LinkProfile, Obs
 from .readiness import ReadinessCollector
 
-TWIN_CHECKS = ("self_bssid", "seq_interleave", "skew_bimodal", "ie_mismatch", "rssi_geometry", "ssid_impersonation",
-               "element_copy", "stronger_than_neighbours")
+# twins that use one of the home's BSSIDs (decided with `theta`)
+TWIN_CHECKS = ("self_bssid", "seq_interleave", "skew_bimodal", "ie_mismatch", "rssi_geometry", "spoofed_deauth")
+# twins with a BSSID of their own: one notice on first sight, an alarm only on evidence of harm (`theta_alarm`)
+NOTICE_CHECKS = ("new_same_ssid_bssid",)
+NOTICE_CONTEXT = ("stronger_than_neighbours", "element_copy", "rsn_downgrade")
+HARM_CHECKS = ("spoofed_deauth", "client_capture", "rsn_downgrade", "element_copy")
 DOWNGRADE_CHECKS = ("rsn_downgrade", "client_downgrade")
+BROADCAST = "ff:ff:ff:ff:ff:ff"
 
 
 @dataclass
@@ -45,7 +57,7 @@ class Evidence:
     gated: bool = False             # consensus applies the tuned signal gate (unknown BSSIDs)
     fp: Optional[str] = None        # element fingerprint of the suspicious frames
     security: Optional[str] = None  # security label of the suspicious frames
-    client: Optional[str] = None    # client address, for client_downgrade
+    client: Optional[str] = None    # client address, for client_downgrade and client_capture
     cloned: bool = True             # subject is one of the home's own BSSIDs
 
     def as_contract(self) -> dict:
@@ -64,7 +76,12 @@ class HomeState:
         self.bssids = {ap["bssid"].lower(): ap["witness_id"] for ap in home["aps"]}
         self.own = {ap["witness_id"]: ap["bssid"].lower() for ap in home["aps"]}
         self.learning_until = learning_until
-        self.known_foreign: set[str] = set()
+        self.known_foreign: set[str] = set()      # same-SSID BSSIDs heard while learning
+        self.known_neighbours = {b.lower() for b in home.get("known_neighbours") or []}
+        self.foreign_seen: dict[str, float] = {}  # unknown same-SSID BSSID -> last time any witness heard it
+        self.home_clients: set[str] = set()       # clients that associated with a home BSSID while learning
+        self.spoofed_deauth_t: dict[str, float] = {}   # client (or broadcast) -> last spoofed deauthentication
+        self.captures: dict[str, dict] = {}       # client -> pending association with an unknown same-SSID BSSID
         self.home_fps: set[str] = set()
         self.home_elements: dict[str, dict] = {}   # home BSSID -> static elements learned
         self.client_akms: dict[str, set] = {}
@@ -73,9 +90,14 @@ class HomeState:
     def learning(self, t: float) -> bool:
         return self.learning_until is None or t < self.learning_until
 
+    def active_foreign(self, now: float) -> Optional[str]:
+        """The unknown same-SSID BSSID heard most recently within `foreign_active_s`, if any."""
+        live = [(t, b) for b, t in self.foreign_seen.items() if now - t <= self.P.foreign_active_s]
+        return max(live)[1] if live else None
+
 
 class Track:
-    __slots__ = ("bssid", "obs", "learn", "profile", "last_seq", "last_seq_t", "is_self")
+    __slots__ = ("bssid", "obs", "learn", "profile", "last_seq", "last_seq_t", "is_self", "last_mgmt_seq")
 
     def __init__(self, bssid: str, is_self: bool):
         self.bssid = bssid
@@ -85,17 +107,18 @@ class Track:
         self.last_seq = None
         self.last_seq_t = -1e18
         self.is_self = is_self
+        self.last_mgmt_seq = None   # sequence number of the last genuine deauthentication / disassociation
 
 
 _SEC_CACHE: dict = {}
 
 
-def _security(summary: F.IeSummary, privacy: bool, mode: str) -> tuple[str, str, bool]:
+def _security(summary: F.IeSummary, privacy: bool, mode: str) -> tuple[str, str, bool, bool]:
     key = (summary.fp, privacy, mode)
     v = _SEC_CACHE.get(key)
     if v is None:
         v = (F.security_label(summary.rsn, privacy), F.describe_security(summary.rsn, privacy),
-             F.is_weaker(summary.rsn, privacy, mode))
+             F.is_weaker(summary.rsn, privacy, mode), F.is_harmful_downgrade(summary.rsn, privacy, mode))
         _SEC_CACHE[key] = v
     return v
 
@@ -123,6 +146,7 @@ class Witness:
         self.foreign_blob: dict[str, bytes] = {}
         self.nb_rssi: dict[str, list] = {}           # learning only: every other network's signal
         self.neighbour_ceiling: Optional[float] = None
+        self.deauths: list[tuple] = []               # spoofed deauthentications since the last tick
 
     # ------------------------------------------------------------------ input
     def feed(self, f: Frame) -> None:
@@ -140,14 +164,21 @@ class Witness:
                         xs.append(f.rssi)
                 if f.ssid == self.state.ssid:
                     self._feed_foreign(f, bssid)
-        elif (k == "assoc_req" or k == "reassoc_req") and f.addr1 in self.state.bssids:
-            self._feed_client(f)
+        elif k == "assoc_req" or k == "reassoc_req":
+            if f.addr1 in self.state.bssids:
+                self._feed_client(f)
+            else:
+                self._feed_foreign_assoc(f)
+        elif k == "deauth" or k == "disassoc":
+            if f.addr2 in self.state.bssids:
+                self._feed_deauth(f)
 
-    def _obs(self, f: Frame) -> Obs:
+    def _obs(self, f: Frame, harmful: bool = False) -> Obs:
         s = F.ie_summary(f.ie_blob)
-        label, desc, weak = _security(s, f.privacy, self.state.mode)
+        label, desc, weak, harm = _security(s, f.privacy, self.state.mode)
         self.secd[label] = desc
-        return Obs(f.t, f.tsft, f.beacon_ts, f.seq, f.rssi, s.fp, label, weak)
+        # unknown BSSIDs: only security weak enough to harm a home device counts (design section 14)
+        return Obs(f.t, f.tsft, f.beacon_ts, f.seq, f.rssi, s.fp, label, harm if harmful else weak)
 
     def _feed_home(self, f: Frame, bssid: str) -> None:
         tr = self.home_tracks.get(bssid)
@@ -190,6 +221,8 @@ class Witness:
                 p.update_clock(o, P)
 
     def _feed_foreign(self, f: Frame, bssid: str) -> None:
+        if bssid in self.state.known_neighbours:
+            return
         if self.state.learning(f.t):
             self.state.known_foreign.add(bssid)
             return
@@ -199,10 +232,62 @@ class Witness:
         if dq is None:
             dq = self.foreign[bssid] = deque()
             self.foreign_first[bssid] = f.t
-        dq.append(self._obs(f))
+        dq.append(self._obs(f, harmful=True))
         self.foreign_blob[bssid] = f.ie_blob
+        self.state.foreign_seen[bssid] = f.t
+
+    def _foreign_target(self, bssid: str) -> bool:
+        s = self.state
+        return bssid not in s.bssids and bssid not in s.known_neighbours and bssid not in s.known_foreign
+
+    def _feed_foreign_assoc(self, f: Frame) -> None:
+        """A home client asks to join an unknown BSSID with the home SSID: a capture unless it comes back."""
+        s = self.state
+        client, bssid = f.addr2, f.addr1
+        if (s.learning(f.t) or client not in s.home_clients or f.ssid != s.ssid or not bssid
+                or not self._foreign_target(bssid)):
+            return
+        c = s.captures.get(client)
+        if c is not None and c["bssid"] == bssid:
+            return                      # already pending (heard by another witness, or a retry)
+        d = max(s.spoofed_deauth_t.get(client, -1e18), s.spoofed_deauth_t.get(BROADCAST, -1e18))
+        s.captures[client] = {"t": f.t, "bssid": bssid, "wid": self.wid,
+                              "deauth_dt": f.t - d if 0 <= f.t - d <= self.P.deauth_link_s else None}
+
+    def _feed_deauth(self, f: Frame) -> None:
+        """Deauthentication or disassociation in a home access point's name: did that access point send it?"""
+        if self.state.learning(f.t):
+            return
+        sender = f.addr2
+        if sender == self.own_bssid:
+            # this witness is the access point: it never receives its own transmissions
+            self.deauths.append((f.t, sender, f.addr1, None))
+        else:
+            tr = self.home_tracks.get(sender)
+            if tr is None or tr.profile is None or tr.last_seq is None or f.seq is None:
+                return                  # no counter to compare with: no judgement
+            if f.t - tr.last_seq_t > self.P.gap_reset_s:
+                return
+            d = F.seq_step(tr.last_seq, f.seq)
+            allowed = self.P.seq_slack + math.ceil((f.t - tr.last_seq_t) / 0.1024 * 4)
+            if 1 <= d <= allowed:
+                tr.last_seq, tr.last_seq_t = f.seq, f.t   # the access point's own next frame
+                tr.last_mgmt_seq = f.seq
+                return
+            if f.retry and (d == 0 or 4096 - d <= 2 or f.seq == tr.last_mgmt_seq):
+                return                  # a retransmission keeps its original's number, even after a beacon
+            self.deauths.append((f.t, sender, f.addr1, min(d, 4096 - d)))
+        key = f.addr1 if f.addr1 else BROADCAST
+        self.state.spoofed_deauth_t[key] = f.t
 
     def _feed_client(self, f: Frame) -> None:
+        s = self.state
+        if s.learning(f.t):
+            s.home_clients.add(f.addr2)
+        else:
+            c = s.captures.get(f.addr2)
+            if c is not None and f.t >= c["t"]:
+                del s.captures[f.addr2]     # back on the home network: it tried and returned
         rec = self.state.readiness.observe(f)
         hist = self.state.client_akms.setdefault(rec.mac, set())
         if rec.akm is None:
@@ -268,6 +353,52 @@ class Witness:
             win = [o for o in dq if o.t >= w_from]
             if len(win) >= P.imp_min_frames:
                 out.extend(self._foreign_evidence(bssid, win, now))
+        if self.deauths:
+            out.extend(self._deauth_evidence(now))
+        out.extend(self._capture_evidence(now))
+        return out
+
+    def _deauth_evidence(self, now: float) -> list[Evidence]:
+        """One evidence item per impersonated access point, naming the unknown same-SSID BSSID active at the
+        time when there is one (the twin that profits), otherwise the impersonated home BSSID."""
+        P = self.P
+        by_sender: dict[str, list] = {}
+        for d in self.deauths:
+            by_sender.setdefault(d[1], []).append(d)
+        self.deauths = []
+        out = []
+        foreign = self.state.active_foreign(now)
+        for sender, ds in by_sender.items():
+            if len(ds) < P.deauth_min_frames:
+                continue
+            subject = foreign or sender
+            gaps = [g for *_, g in ds if g is not None]
+            if gaps:
+                observed = (f"{len(ds)} deauthentication frames in the name of {sender} with sequence numbers off its "
+                            f"counter (gap {int(F.median(gaps))})")
+            else:
+                observed = f"{len(ds)} deauthentication frames in this access point's own name that it did not send"
+            if foreign:
+                observed += f", while {foreign} advertises the home SSID"
+            clients = [c for _, _, c, _ in ds if c and c != BROADCAST]
+            out.append(Evidence("spoofed_deauth", self.wid, subject, now, ds[0][0], P.w_deauth, observed,
+                                "deauthentication only from the access point itself, next in its sequence counter",
+                                client=_mode(clients), cloned=subject in self.state.bssids))
+        return out
+
+    def _capture_evidence(self, now: float) -> list[Evidence]:
+        P = self.P
+        out = []
+        for client, c in list(self.state.captures.items()):
+            if c["wid"] != self.wid or now - c["t"] < P.capture_confirm_s:
+                continue
+            del self.state.captures[client]
+            linked = c["deauth_dt"] is not None
+            observed = (f"home client associated with this BSSID and did not return within {P.capture_confirm_s:.0f} s"
+                        + (f", {c['deauth_dt']:.1f} s after a spoofed deauthentication" if linked else ""))
+            out.append(Evidence("client_capture", self.wid, c["bssid"], now, c["t"],
+                                P.w_capture_deauth if linked else P.w_capture, observed,
+                                "home clients stay on the home access points", client=client, cloned=False))
         return out
 
     def _self_evidence(self, tr: Track, win: list, now: float) -> Evidence:
@@ -383,14 +514,12 @@ class Witness:
         sec = _mode([o.sec for o in win])
         first = max(self.foreign_first[bssid], win[0].t)
         common = dict(value=med, gated=True, fp=fp, security=sec, cloned=False)
-        out.append(Evidence("ssid_impersonation", self.wid, bssid, now, first, P.w_imp,
-                            f"home SSID from unknown BSSID at {med:.0f} dBm, first seen after learning",
-                            "home SSID only from home access points and known neighbours",
-                            **common))
-        if self.state.home_fps and fp not in self.state.home_fps:
-            ref = sorted(self.state.home_fps)[0]
-            out.append(Evidence("ie_mismatch", self.wid, bssid, now, first, P.w_ie_foreign,
-                                f"fingerprint {fp[:4]}", f"fingerprint {ref[:4]}", **common))
+        if med >= P.notice_rssi_min:
+            # tier one: a notice, gated by a fixed signal level only (never tuned away)
+            out.append(Evidence("new_same_ssid_bssid", self.wid, bssid, now, first, P.w_new,
+                                f"home SSID from a new BSSID at {med:.0f} dBm, first seen after learning",
+                                "home SSID only from the home's access points and known neighbours",
+                                value=med, fp=fp, security=sec, cloned=False))
         # a near-copy of the home access point's elements from a BSSID that is not the home's
         blob = self.foreign_blob.get(bssid)
         if blob is not None and self.state.home_elements:

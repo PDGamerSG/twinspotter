@@ -174,6 +174,21 @@ def is_weaker(rsn: Optional[RsnInfo], privacy: bool, mode: str) -> bool:
     raise ValueError(f"unknown security mode {mode}")
 
 
+def is_harmful_downgrade(rsn: Optional[RsnInfo], privacy: bool, mode: str) -> bool:
+    """Security weak enough that a home device joining it is harmed: open (or WEP) in any home, TKIP only,
+    or anything without SAE when the home is WPA3-only. In a transition-mode home a WPA2 advert alone
+    is not enough, because that is what an ordinary same-name neighbour advertises."""
+    if rsn is None:
+        return True
+    if set(rsn.pairwise) == {CIPHER_TKIP}:
+        return True
+    if mode == "WPA3":
+        return not (set(rsn.akms) & AKM_SAE)
+    if mode == "WPA2":
+        return is_weaker(rsn, privacy, mode)
+    return False
+
+
 # ---------------------------------------------------------------- sequence numbers
 
 def seq_step(prev: int, cur: int) -> int:

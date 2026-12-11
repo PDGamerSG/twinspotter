@@ -97,3 +97,17 @@ def stream(*aps, start=0.0, end=60.0, wid="node-1", phase=0.05):
             t += 0.1024
     out.sort(key=lambda f: f.t)
     return out
+
+
+def deauth(t, sender, client, seq, wid="node-1", retry=False, kind="deauth", rssi=-60):
+    f = Frame()
+    f.witness_id = wid
+    f.t = T0 + t
+    f.tsft = int(5e8 + t * 1e6)
+    f.rssi = rssi
+    f.kind = kind
+    f.retry = retry
+    f.addr1 = client
+    f.addr2 = f.addr3 = sender
+    f.seq = seq % 4096
+    return f

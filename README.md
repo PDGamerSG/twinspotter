@@ -23,22 +23,26 @@ https://twinspotter.pallabdas.me shows the fleet dashboard on simulated data. It
 
 ## Results so far
 
-All detection results come from simulation, not from radio hardware. Thresholds were frozen on development seeds before the evaluation seeds were run (150 runs per scenario).
+All detection results come from simulation, not from radio hardware. Thresholds were frozen on development seeds before the evaluation seeds (4000-4149, 150 runs per scenario) were run once.
 
-| Attack | Gateway alone | Gateway + 1 mesh node | Gateway + 2 mesh nodes |
+TwinSpotter raises two kinds of event. An **alarm** means evidence of harm. A **notice** means a network with the home's name and a hardware address that is not the home's appeared; someone should confirm it, because a genuine new neighbour looks the same.
+
+| Attack (alarm rate) | Gateway alone | Gateway + 1 mesh node | Gateway + 2 mesh nodes |
 |---|---|---|---|
-| Careful attacker (clones BSSID and beacon, fakes clock, tracks sequence numbers) | 82.7% | 96.7% | 98.7% |
-| Cloned BSSID | 96.0% | 100% | 100% |
-| Client downgrade in transition mode | 89.3% | 98.0% | 98.7% |
-| Twin with its own BSSID | 0% | 0% | 0% |
+| Careful attacker (clones BSSID and beacon, fakes clock, tracks sequence numbers) | 85.3% | 96.7% | 98.7% |
+| Cloned BSSID | 96.0% | 99.3% | 100% |
+| Client downgrade in transition mode | 89.3% | 98.7% | 99.3% |
+| Twin with its own BSSID that disconnects a home device and captures it | 92.0% | 99.3% | 100% |
+| Twin with its own BSSID that only beacons | 0% (notice in 75.3%) | 0% (notice in 92.0%) | 0% (notice in 95.3%) |
+| Twin with its own BSSID that lures a device without disconnecting it | 2.0% | 3.3% | 3.3% |
 
-False alarms across the benign stress scenarios in 5.83 simulated days: 0, 0 and 1.
+Benign stress scenarios, 6.67 simulated days per deployment: false alarms 0, 3 and 4; notices 134, 232 and 264, almost all from a genuine new neighbour with the same network name, which is expected to cost one notice.
 
-- **What holds:** a mesh node hears a twin that the gateway cannot hear.
-- **What is unproven:** comparing signal levels across witnesses. It raised evidence in about half of the benign runs.
-- **What is not covered yet:** a twin that uses its own BSSID.
+- **What holds:** a mesh node hears a twin that the gateway cannot hear, and a twin that pushes a home device off the network is caught even when it uses its own BSSID.
+- **What is unproven:** comparing signal levels across witnesses. It raised evidence in about half of the benign runs and caused two of the false alarms.
+- **What is not covered:** a twin with its own BSSID that does nothing but wait (a notice only), and one that lures a device without disconnecting it.
 
-The full report, including the evaluation protocol, limits and the earlier design's numbers, is in [`bench/results/summary.md`](bench/results/summary.md).
+The full report, including the evaluation protocol, limits and the earlier published numbers (seeds 3000-3149), is in [`bench/results/summary.md`](bench/results/summary.md).
 
 ## Run it
 
@@ -60,4 +64,4 @@ Then open http://127.0.0.1:8787.
 
 ## Status
 
-Proof of concept. Next steps: twins with their own BSSID, capture on real OpenWrt hardware, and a trial in a real building.
+Proof of concept. Next steps: capture on real OpenWrt hardware, a trial in a real building, and SAE-PK for networks that share one password.

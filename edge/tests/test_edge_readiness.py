@@ -71,10 +71,12 @@ def test_plan_order_and_detail():
     devices = [{"vendor": "Espressif", "model_hint": "smart plug", "verdict": "legacy"},
                {"vendor": "Intel", "model_hint": "Wi-Fi 6 client", "verdict": "needs_transition"}]
     plan = build_plan(devices, "WPA3-transition")
-    assert [p["action"] for p in plan] == ["move_to_iot_network", "require_pmf", "set_wpa3_only"]
+    assert [p["action"] for p in plan] == ["move_to_iot_network", "require_pmf", "set_wpa3_only",
+                                           "enable_transition_disable"]
     assert plan[0]["detail"] == "Move 1 legacy device (Espressif smart plug) to the IoT network"
-    assert [p["step"] for p in plan] == [1, 2, 3]
-    assert build_plan([], "WPA3") == []
+    assert [p["step"] for p in plan] == [1, 2, 3, 4]
+    assert [p["action"] for p in build_plan([], "WPA3")] == ["enable_transition_disable"]
+    assert set(plan[-1]) == {"step", "action", "detail"}
 
 
 def test_collector_merges_requests_per_client():

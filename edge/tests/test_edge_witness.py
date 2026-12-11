@@ -88,9 +88,10 @@ def test_unknown_bssid_with_home_ssid_strong():
     frames += stream(AP("02:11:22:33:44:55", rssi=-50, seed=3, off=1e8, akms=(2,), mfpc=0), start=100, end=130)
     frames.sort(key=lambda f: f.t)
     evs, _ = run(frames)
-    imp = [e for e in evs if e.check == "ssid_impersonation"]
-    assert imp and imp[0].gated and imp[0].value > -55
-    assert any(e.check == "rsn_downgrade" and e.subject == "02:11:22:33:44:55" for e in evs)
+    new = [e for e in evs if e.check == "new_same_ssid_bssid"]
+    assert new and not new[0].gated and new[0].value > -55
+    # a WPA2 advert in a WPA3-transition home is what a same-name neighbour sends: not evidence of harm
+    assert not any(e.check == "rsn_downgrade" and e.subject == "02:11:22:33:44:55" for e in evs)
 
 
 def test_same_ssid_neighbour_seen_while_learning_is_ignored():
