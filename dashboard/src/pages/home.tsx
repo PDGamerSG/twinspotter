@@ -9,6 +9,7 @@ import { ApiError, Eyebrow, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictB
 import { AllowlistCard, TriageActions, TriageBadge } from "@/components/triage"
 import { MigrationWhatIfCard } from "@/components/migration-whatif"
 import { HouseholdAsk, HouseholdBadge, HouseholdProvider } from "@/components/household"
+import { HomeHealthStrip } from "@/components/home-health-strip"
 import {
   Combobox,
   ComboboxContent,
@@ -611,6 +612,7 @@ export function HomePage() {
   return (
     <div className="flex flex-col gap-4">
       <HomeHeader home={h} />
+      <HomeHealthStrip homeId={h.home_id} />
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         <div className="flex min-w-0 flex-col gap-4 xl:col-span-7">
           <Card>

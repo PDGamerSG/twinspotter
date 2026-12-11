@@ -4,6 +4,7 @@ import { AppShell } from "@/components/app-shell"
 import { CampaignsPage } from "@/pages/campaigns"
 import { ExplorerPage } from "@/pages/explorer"
 import { FleetPage } from "@/pages/fleet"
+import { HealthPage } from "@/pages/health"
 import { HomeIndex, HomePage } from "@/pages/home"
 import { IntegrationsPage } from "@/pages/integrations"
 import { HouseholdPage } from "@/pages/household"
@@ -20,6 +21,7 @@ export function App() {
         <Route path="homes/:homeId" element={<HomePage />} />
         <Route path="campaigns" element={<CampaignsPage />} />
         <Route path="explorer" element={<ExplorerPage />} />
+        <Route path="health" element={<HealthPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
         <Route path="privacy" element={<PrivacyPage />} />
       </Route>
