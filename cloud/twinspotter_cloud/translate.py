@@ -4,14 +4,25 @@ English, Hindi and Tamil come from fixed templates (`explain.py`). When SARVAM_A
 eight more languages are offered by translating the English template output with Sarvam's
 `/translate` API. Every identifier and number in the English text must come through unchanged;
 if any is missing or altered the English text is returned instead, flagged as withheld.
-Results are cached in SQLite by event, language and template version.
+Results are cached in SQLite by event, language, template version and masking version.
+
+Identifiers are not sent to the translator as they are. A translation engine treats `node-1` or a
+MAC address as words and may transliterate or re-punctuate them, so each protected token is first
+replaced by an opaque placeholder, the masked text is translated, and the originals are put back.
+The identifier check then runs on the restored text as the final guard (see `_translate_piece`).
+
+Sarvam's `/translate` endpoint has no option to protect spans of the input
+(https://docs.sarvam.ai/api-reference-docs/text/translate, checked 2026-12-11). The two options
+that bear on this are used or left at their safe defaults: `numerals_format="international"`
+keeps digits as 0-9, and `output_script` (transliteration of the output) is left unset because
+sarvam-translate:v1 does not support it, so no transliteration is applied.
 """
 
 from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 import httpx2
 
@@ -131,6 +142,140 @@ def missing_tokens(english: str, translated: str) -> list[str]:
     return [t for t in protected_tokens(english) if not _present(t, translated)]
 
 
+# ---- masking ----------------------------------------------------------------------------
+#
+# Placeholder styles, tried in order for each piece of text:
+#
+# 1. Letters: `ZQXAA`, `ZQXAB`, ... Five upper-case Latin letters, fixed width. No digits, so
+#    numeral conversion cannot touch them; no hyphen, colon or quote, so they are not split or
+#    re-punctuated the way `node-1` or a MAC address is; a meaningless capitalised word, so the
+#    engine keeps it as a name or acronym rather than translating it. The risk is transliteration
+#    into the target script.
+# 2. Brackets: `[[1]]`, `[[2]]`, ... Used only for a piece whose letter placeholders did not all
+#    come back exactly once. It fails in the opposite way: no Latin letters to transliterate, and
+#    digits are protected by `numerals_format="international"`.
+#
+# If a piece fails with both styles the explanation is withheld, as when the check fails.
+
+MASK_VERSION = "mask-1"  # part of the cache key: results made before masking are not reused
+
+_LETTERS = "ABCDEFGHIJKLMNOPRSTUVWY"  # no Q, X or Z after the prefix
+
+
+def _letter_placeholder(i: int) -> str:
+    n = len(_LETTERS)
+    return "ZQX" + _LETTERS[i // n] + _LETTERS[i % n]
+
+
+def _bracket_placeholder(i: int) -> str:
+    return f"[[{i + 1}]]"
+
+
+# (make placeholder i, pattern that finds any placeholder of the style, normalise a found one)
+_STYLES: list[tuple[Callable[[int], str], re.Pattern[str], Callable[[re.Match[str]], str]]] = [
+    (_letter_placeholder, re.compile(r"(?<![A-Za-z])ZQX[A-Z]{2}(?![A-Za-z])"), lambda m: m.group(0)),
+    (_bracket_placeholder, re.compile(r"\[\[\s*(\d+)\s*\]\]"), lambda m: f"[[{m.group(1)}]]"),
+]
+
+
+def _token_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of the protected tokens in `text`, found the same way as `protected_tokens`.
+
+    Each match is blanked with spaces of the same length, so later patterns do not see digits
+    inside identifiers and offsets stay valid. A quoted SSID is masked with its quotes.
+    """
+    spans: list[tuple[int, int]] = []
+    work = text
+    for pat in [*_TOKEN_PATTERNS, _NUMBER]:
+        for m in pat.finditer(work):
+            spans.append(m.span())
+        work = pat.sub(lambda m: " " * len(m.group(0)), work)
+    return sorted(spans)
+
+
+def mask(text: str, style: int = 0) -> tuple[str, dict[str, str]] | None:
+    """Replace every protected token with a placeholder; returns (masked text, placeholder -> original).
+
+    None if the text already contains something that looks like a placeholder of this style.
+    """
+    make, pattern, _ = _STYLES[style]
+    spans = _token_spans(text)
+    if pattern.search(text) or len(spans) > len(_LETTERS) ** 2:
+        return None
+    out: list[str] = []
+    originals: dict[str, str] = {}
+    pos = 0
+    for i, (a, b) in enumerate(spans):
+        ph = make(i)
+        originals[ph] = text[a:b]
+        out.append(text[pos:a])
+        out.append(ph)
+        pos = b
+    out.append(text[pos:])
+    return "".join(out), originals
+
+
+def unmask(translated: str, originals: dict[str, str], style: int = 0) -> str | None:
+    """Put the originals back. None unless every placeholder appears exactly once and no others do."""
+    _, pattern, norm = _STYLES[style]
+    found = [norm(m) for m in pattern.finditer(translated)]
+    if sorted(found) != sorted(originals):
+        return None
+    return pattern.sub(lambda m: originals[norm(m)], translated)
+
+
+def _lost(translated: str, originals: dict[str, str], style: int) -> list[str]:
+    """Protected tokens whose placeholder is missing or repeated in `translated` (all, if none is)."""
+    _, pattern, norm = _STYLES[style]
+    found = [norm(m) for m in pattern.finditer(translated)]
+    bad = [o for ph, o in originals.items() if found.count(ph) != 1] or list(originals.values())
+    out: list[str] = []
+    for o in bad:
+        for t in protected_tokens(o) or [o]:
+            if t not in out:
+                out.append(t)
+    return out
+
+
+class _PieceFailed(Exception):
+    def __init__(self, tokens: list[str]):
+        super().__init__(", ".join(tokens))
+        self.tokens = tokens
+
+
+def _translate_piece(text: str, target: str, translator: Translator) -> str:
+    """Translate one piece with its identifiers masked, retrying once with the bracket placeholders.
+
+    Raises _PieceFailed with the identifiers that did not come through. The identifier check on
+    the restored text runs whatever happened before it, as the final guard.
+    """
+    out: str | None = None
+    lost: list[str] = []
+    masked_once = False
+    for style in range(len(_STYLES)):
+        masked = mask(text, style)
+        if masked is None:
+            continue
+        masked_text, originals = masked
+        if not originals:
+            out = translator.translate(text, target)
+            break
+        masked_once = True
+        reply = translator.translate(masked_text, target)
+        out = unmask(reply, originals, style)
+        if out is not None:
+            break
+        lost = _lost(reply, originals, style)
+    if out is None:
+        if masked_once:
+            raise _PieceFailed(lost)
+        out = translator.translate(text, target)  # no usable placeholder style; the check below decides
+    missing = missing_tokens(text, out)
+    if missing:
+        raise _PieceFailed(missing)
+    return out
+
+
 # ---- explanation translation ------------------------------------------------------------
 
 
@@ -156,28 +301,38 @@ def _withheld(en: dict[str, Any], lang: str, reason: str) -> dict[str, Any]:
 def translate_explanation(en: dict[str, Any], lang: str, translator: Translator, store: Store) -> dict[str, Any]:
     """Translate an English explanation into `lang`, or return it in English with a withheld flag."""
     version = explain.TEMPLATE_VERSION
-    cached = store.get_translation(en["event_id"], lang, version)
+    cache_version = f"{version}+{MASK_VERSION}"
+    cached = store.get_translation(en["event_id"], lang, cache_version)
     if cached is not None:
         return cached
 
     target = MT_TARGET[lang]
     pieces = _pieces(en)
+
+    def one(piece: tuple[str, int | None, str]) -> str | list[str]:
+        try:
+            return _translate_piece(piece[2], target, translator)
+        except _PieceFailed as failed:
+            return failed.tokens
+
     try:
         with ThreadPoolExecutor(max_workers=6) as pool:
-            translated = list(pool.map(lambda p: translator.translate(p[2], target), pieces))
+            results = list(pool.map(one, pieces))
     except TranslationError as exc:
         return _withheld(en, lang, f"Translation not available: {exc}.")  # transient: not cached
 
     missing: list[str] = []
-    for (_, _, source), out in zip(pieces, translated):
-        missing.extend(t for t in missing_tokens(source, out) if t not in missing)
+    for res in results:
+        if isinstance(res, list):
+            missing.extend(t for t in res if t not in missing)
+    translated = [r for r in results if isinstance(r, str)]
     if missing:
         body = _withheld(
             en,
             lang,
             "Machine translation withheld: these values did not come through unchanged: " + ", ".join(missing) + ".",
         )
-        store.put_translation(en["event_id"], lang, version, body)
+        store.put_translation(en["event_id"], lang, cache_version, body)
         return body
 
     body = {**en, **{f: list(en.get(f) or []) for f in LIST_FIELDS}}
@@ -196,9 +351,10 @@ def translate_explanation(en: dict[str, Any], lang: str, translator: Translator,
             "translation_withheld": False,
             "withheld_reason": None,
             "template_version": version,
+            "masking": MASK_VERSION,
         }
     )
-    store.put_translation(en["event_id"], lang, version, body)
+    store.put_translation(en["event_id"], lang, cache_version, body)
     return body
 
 
