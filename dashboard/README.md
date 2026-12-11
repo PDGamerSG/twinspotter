@@ -141,11 +141,11 @@ shadcn CLI and styled by the same tokens as the rest of the dashboard.
 
 ## Install
 
-Use pnpm. (On this machine a global npm `allow-scripts` setting makes `npm install`
-fail inside a project; pnpm is not affected.)
+Use pnpm. (The lockfile is `pnpm-lock.yaml`; on a machine with a global npm `allow-scripts`
+setting, `npm install` fails inside the project, and pnpm is not affected.)
 
 ```bash
-cd "/Users/admin/Data/Hackathon Project/Nokia Ideathon/twinspotter/dashboard"
+cd dashboard   # from the repository root
 pnpm install
 ```
 
@@ -155,13 +155,13 @@ Start the API first (see `../cloud/README.md`), then:
 
 ```bash
 # terminal 1: API on 8787, with the development seed loaded
-cd "/Users/admin/Data/Hackathon Project/Nokia Ideathon/twinspotter/cloud"
+cd cloud       # from the repository root
 ../.venv/bin/python -m twinspotter_cloud devseed --out data/dev_events.jsonl
 ../.venv/bin/python -m twinspotter_cloud seed data/dev_events.jsonl --reset
 ../.venv/bin/python -m twinspotter_cloud serve --port 8787
 
 # terminal 2: dashboard on 5273
-cd "/Users/admin/Data/Hackathon Project/Nokia Ideathon/twinspotter/dashboard"
+cd dashboard   # from the repository root
 pnpm dev
 # open http://127.0.0.1:5273/fleet
 ```
