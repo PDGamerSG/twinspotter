@@ -443,6 +443,8 @@ def create_app(
     app.include_router(household_router(store, queries_for, sessions, session_triage, clock))
     from .privacy import build_router as privacy_router  # data manifest, retention, per-home export and erase
     app.include_router(privacy_router(store, queries_for, read_only=read_only, replay=replay, clock=clock))
+    from .evidence import build_router as evidence_router  # incident evidence bundle and integrity manifest
+    app.include_router(evidence_router(store, queries_for, session_scoped=session_triage, replay=replay))
     from .buildings import build_router as buildings_router  # buildings view and the weekly operator report
     app.include_router(buildings_router(store, queries_for, replay))
     from .search import build_router as search_router  # fleet-wide search for the command menu

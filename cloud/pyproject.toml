@@ -10,6 +10,7 @@ dependencies = [
     "mcp>=2.0",
     "anthropic>=2.0,<3",
     "httpx2>=2.0",
+    "python-multipart>=0.0.18",
 ]
 
 [project.optional-dependencies]

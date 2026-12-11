@@ -10,6 +10,7 @@ import { AllowlistCard, TriageActions, TriageBadge } from "@/components/triage"
 import { MigrationWhatIfCard } from "@/components/migration-whatif"
 import { HouseholdAsk, HouseholdBadge, HouseholdProvider } from "@/components/household"
 import { HomeHealthStrip } from "@/components/home-health-strip"
+import { EvidenceActions } from "@/components/evidence"
 import {
   Combobox,
   ComboboxContent,
@@ -654,6 +655,7 @@ export function HomePage() {
                       : " This is a notice: no evidence of harm (spoofed disconnects, captured clients, copied beacons) yet."
                     : null}
                 </CardDescription>
+                <EvidenceActions eventId={selectedIncident.event_id} className="pt-1" />
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
                 <WitnessRoster incident={selectedIncident} known={h.witnesses_seen} />

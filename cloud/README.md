@@ -915,6 +915,76 @@ no heartbeat, gaps in the series, the HTTP routes and `now`, the MCP tool, and t
 transform: deterministic plan, homes with incidents spared, rewritten heartbeats, a fresh replay
 that opens with the issues, and the showcase file not all green).
 
+## Incident evidence bundle
+
+One incident as a ZIP an operator can hand to a security team or an authority, with an
+integrity manifest. Designed to support incident reporting; it is not a legal chain of custody
+and makes no claim that any reporting rule is met. Code: `twinspotter_cloud/evidence.py`.
+
+| Method and path | What it returns |
+|---|---|
+| `GET /v1/incidents/{event_id}/bundle` | `application/zip`, `Content-Disposition: attachment; filename=twinspotter-incident-<id>.zip`, header `X-TwinSpotter-Bundle-SHA256`. 404 unknown event, 422 not a twin or downgrade event. Alarms, warnings and notices all have one. |
+| `GET /v1/incidents/{event_id}/bundle/manifest` | `MANIFEST.json` alone. |
+| `GET /v1/incidents/{event_id}/bundle/contents` | The manifest and every file parsed as JSON (what the printable report at `/incidents/<id>/report` shows). |
+| `POST /v1/bundles/verify` | Multipart form, field `file`, at most 2 MB (413 above). Per file `ok`, `mismatch`, `missing`, `unexpected` or `duplicate`; `bundle_hash.match`; `signature.status`; `server_copy.match` (whether this server, now, builds the same bundle hash for the incident). Changes nothing. 20 per client per minute (`TWINSPOTTER_BUNDLE_PER_MINUTE`). |
+
+Files in the ZIP:
+
+- `event.json`: the stored event exactly as ingested (the store keeps the canonical JSON of the
+  validated contract event).
+- `explanation.en.json`: the fixed-template English explanation with its template version. No
+  machine translation.
+- `evidence.json`: the per-check evidence the home page shows (check, witness, observed,
+  expected, weight), with kind, score, BSSID, fingerprint and witnesses.
+- `context.json`: home and building, witness tier (with the benchmark's A4 alarm rate for that
+  tier, labelled simulation), heartbeats of the home within 10 minutes either side of the event,
+  the triage action in effect, the household answer if a link was issued, and the delivery lag.
+- `ocsf.json`: the OCSF 1.10.0 Detection Finding from `export.py`, as the SIEM export writes it.
+- `MANIFEST.json`: every other file with its SHA-256 and length, and `bundle_sha256`, the
+  SHA-256 of the manifest without `bundle_sha256` and `signature`, serialised as JSON with
+  sorted keys and separators `,` and `:` in UTF-8.
+
+The ZIP is deterministic: entries sorted by name, every entry dated 1980-01-01 00:00, deflate
+level 9, mode 0644, so the same incident in the same state always gives identical bytes. A later
+triage or household action changes `context.json` and so the bundle hash; `event.json` does not
+change.
+
+Signing: with `TWINSPOTTER_BUNDLE_KEY` set (at least 16 characters; a shorter value is ignored
+with a warning), `signature` is `{status: signed, algorithm: HMAC-SHA256, key_id, value}`, the HMAC
+of the 64 hex characters of `bundle_sha256`, and `key_id` is the first 8 hex digits of the key's
+SHA-256. Without it the bundle says `{status: unsigned}`. No key is built into the code. Verify
+reports `valid` or `invalid` when the server has the key, `not_checked` when it does not.
+
+Pseudonyms: device and client addresses never reach the Fleet service in clear; the gateway
+sends 6-character pseudonyms, keyed with the home's pseudonym key when one is configured (see
+"Privacy controls"). The bundle carries the same pseudonyms as every export, and the manifest's
+`privacy` block names the pseudonym fields of the event (`attacker_fp`, `client_id`) and the
+identifiers in clear (`ssid`, `subject_bssid`). Nothing further is pseudonymised in the cloud,
+because there is no clear device address to replace.
+
+Limits:
+
+- An unsigned bundle shows only that its files match its own manifest. Someone who changes a file
+  and rewrites the manifest and its hash is caught only by the signature, or by comparing
+  `bundle_sha256` with a copy kept elsewhere (a ticket, an email, the printed report).
+- Only the triage action in effect is kept, not a history of every action.
+- On the read-only demo, triage in the bundle is the caller's browser session. Household answers
+  kept for a session are not included (a household "yes" that allowlisted a notice still shows in
+  triage, actor `household`).
+- With replay on, the manifest and `context.json` say `simulated: true`; the replay deletes old
+  events, so after the retention window a bundle can no longer be rebuilt (`server_copy` says so).
+
+Tests: `test_evidence.py` (every file and the download name, identical bytes for the same
+incident, `event.json` equal to the stored body, file and manifest hashes recomputed
+independently, the pseudonym fields, explanation, evidence, OCSF required attributes, the
+context with only the nearby heartbeat of the same home, a notice whose triage changes the
+bundle hash but not `event.json`, the household answer, 404 and 422, HMAC with a key set by
+monkeypatch, a short key ignored, simulated with replay; `verify_bundle` on a good bundle, a
+tampered file, a tampered manifest, missing and unexpected files, a rewritten manifest that
+passes the hash but fails the signature, uploads that are not bundles and too many entries; the
+endpoint with a good and a tampered upload, the 2 MB cap, bad requests and a read-only
+deployment).
+
 ## Buildings and the weekly report
 
 `buildings.py`, one `include_router` line in `api.py`. The contract carries a `building_id` and nothing
@@ -945,6 +1015,7 @@ Tests: `test_buildings.py` (two buildings and a stand-alone home: status, alarm 
 tiers installed and online, triage changing the status counts, the roster and its last events, the
 order of sightings across buildings, 404s, the weekly report in JSON and CSV, triage and household
 answers in the report, witness health that got worse, delivery lag, and the simulation label).
+
 ## Prometheus metrics (`GET /metrics`)
 
 `GET /metrics` serves the Prometheus text exposition format 0.0.4 (`text/plain; version=0.0.4;
