@@ -489,6 +489,28 @@ class Queries:
             "homes_ready_for_wpa3_only": rd["homes_ready_for_wpa3_only"],
         }
 
+    # ---- live feed ---------------------------------------------------------------------
+
+    def feed(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Newest events first across all types, in a compact form. `kind` as in `incident_kind` for twin
+        and downgrade events, None for heartbeats and readiness reports."""
+        rows = self.store.query(
+            "SELECT body, ts FROM events ORDER BY ts_epoch DESC, event_id DESC LIMIT ?", (int(limit),)
+        )
+        return [
+            {
+                "event_id": ev["event_id"],
+                "home_id": ev["home_id"],
+                "building_id": ev.get("building_id"),
+                "ts": ev["ts"],
+                "type": ev["type"],
+                "severity": ev["severity"],
+                "kind": incident_kind(ev) if ev["type"] in INCIDENT_TYPES else None,
+                "subject_bssid": ev.get("subject_bssid"),
+            }
+            for ev in rows
+        ]
+
     # ---- per-home views used by the MCP tools ------------------------------------------
 
     def migration_plan(self, home_id: str) -> dict[str, Any]:

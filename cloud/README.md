@@ -6,7 +6,8 @@ homes, explains each event in English, Hindi and Tamil (and, with a Sarvam key, 
 more Indian languages by machine translation), exposes the same queries to operator
 agents through an MCP server (stdio), and runs an optional operator assistant: a
 language-model operator assistant on the Claude API that answers questions from the
-same read-only queries.
+same read-only queries. The read-only MCP tools are also served over streamable HTTP at
+`/mcp`, and an opt-in replay mode keeps a hosted demo moving with simulated events.
 
 All commands below run from `twinspotter/cloud/`. The virtual environment is the
 shared one at `twinspotter/.venv` (Python 3.13).
@@ -100,7 +101,10 @@ notice (contract sample event 02 is one).
 | `GET /v1/assistant/status` | Whether the operator assistant is on, the model, today's remaining questions, limits and three or four suggested questions drawn from the data. |
 | `POST /v1/assistant` | Ask the operator assistant. Body `{question, lang?, history?}`. Returns the answer and every tool call it made (`tool_calls`: name, arguments, short result summary, error flag). 503 when off, 422 for a bad request, 429 over a limit, 502 if the model service fails. |
 | `GET /v1/fleet/summary` | Headline figures for the dashboard (added for the dashboard; not in the design's list). `open_incidents` (alarms and warnings, split into `open_critical`, `open_warning`, `open_by_type`), `open_notices`, `homes_to_confirm`, `active_campaigns` (confirmed only), `active_unconfirmed_campaigns`, `campaigns_total`. |
-| `GET /v1/health` | Liveness and event count. |
+| `GET /v1/feed?limit=N` | Newest events first across all types (default 20, at most 100): `{count, items}`, each item `event_id`, `home_id`, `building_id`, `ts`, `type`, `severity`, `kind` (`alarm`, `warning`, `notice`, `info` for twin and downgrade events, `null` for heartbeats and readiness reports) and `subject_bssid` (`null` when the event has none). |
+| `GET /v1/health` | Liveness, event count and `replay` (true when the service replays simulated events, see below). |
+| `GET /v1/replay` | `{replay: false}`, or the replay's state: `source` (`simulation`), file, speed, period, loop number, start time, events replayed and rejected. |
+| `POST /mcp` | The read-only MCP tools over streamable HTTP (see "Remote MCP"). |
 
 `TWINSPOTTER_READ_ONLY=1` switches off `POST /v1/events` (403) for a public demo. It does not
 switch off the assistant or translation, which only read the event data.
@@ -123,6 +127,42 @@ switch off the assistant or translation, which only read the event data.
 | `TWINSPOTTER_ASSISTANT_PER_CLIENT_PER_MINUTE` | `5` | Questions per client address per minute (429 above) |
 | `TWINSPOTTER_ASSISTANT_DAILY_LIMIT` | `200` | Questions per UTC day for the whole deployment (429 above); kept in SQLite, so a restart does not reset it |
 | `SARVAM_API_KEY` | unset | Switches machine-translated explanations on |
+| `TWINSPOTTER_REPLAY` | off | `1`: replay a simulated events file over wall-clock time (see "Live replay") |
+| `TWINSPOTTER_REPLAY_FILE` | `../bench/results/showcase_events.jsonl` | Events file to replay |
+| `TWINSPOTTER_REPLAY_SPEED` | `1` | Timeline seconds per wall-clock second (`60` plays a simulated hour per minute) |
+| `TWINSPOTTER_REPLAY_INTERVAL_S` | `5` | How often due events are ingested |
+| `TWINSPOTTER_REPLAY_LEAD_HOURS` | `2` | Start of the timeline that is dripped first and left out of the seeded history |
+| `TWINSPOTTER_REPLAY_PERIOD_HOURS` | `168` | The timeline repeats this often (longer if the file spans more) |
+| `TWINSPOTTER_REPLAY_RETENTION_HOURS` | `192` | Events older than this are deleted; the newest readiness report of each home is kept |
+| `TWINSPOTTER_REPLAY_MAX_EVENTS` | `60000` | Cap on stored events; the oldest heartbeats go first |
+| `TWINSPOTTER_MCP_HTTP` | on | `0`: do not serve the MCP tools at `/mcp` |
+| `TWINSPOTTER_MCP_PER_MINUTE` | `60` | MCP requests per client address per minute (429 above) |
+
+## Live replay (simulated data)
+
+The hosted demo runs with `TWINSPOTTER_REPLAY=1` so the dashboard keeps moving. The replayed
+file is `bench/results/showcase_events.jsonl`: 134 simulated homes over seven simulated days,
+produced by the edge engine on simulator captures (`python -m bench.showcase`; how it was made
+is in `bench/results/showcase.md`). Nothing replayed is radio traffic.
+
+- On start the database is reset and the week is seeded as history, shifted so it ends at the
+  current time. The first two hours of the file (the lead block) are left out of the history.
+- Then the timeline is played again from its start as wall-clock time passes, and loops forever:
+  first the lead block (an active twin that reaches four homes of one building within an hour, a
+  new same-name neighbour, a client downgrade, a passive twin, a downgrade twin), then the week's
+  heartbeats, notices, alarms and campaigns. Each replayed event gets a fresh `event_id` and the
+  time at which it is replayed as `ts`; the rest of its body is unchanged.
+- Replayed events go through `Store.ingest`, the same contract validation as `POST /v1/events`.
+  `TWINSPOTTER_READ_ONLY=1` still closes HTTP ingest; the replay runs inside the process.
+- Memory stays bounded: events older than the retention window are deleted every minute (the
+  newest readiness report of each home is kept) and the table is capped. After a long pause the
+  replay plays at most one period, not every missed loop. A restart re-seeds from the file.
+
+```bash
+TWINSPOTTER_REPLAY=1 TWINSPOTTER_READ_ONLY=1 ../.venv/bin/python -m twinspotter_cloud serve --port 8787
+curl -s localhost:8787/v1/health      # {"status":"ok","events":7577,"replay":true}
+curl -s 'localhost:8787/v1/feed?limit=5'
+```
 
 ## Operator assistant
 
@@ -229,6 +269,44 @@ Client configuration (any MCP host that launches stdio servers):
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
 The MCP SDK used is `mcp` 2.x (`MCPServer`).
 
+## Remote MCP (streamable HTTP)
+
+The API serves the same six read-only tools at `/mcp` (streamable HTTP, stateless, JSON
+responses). On the hosted demo that is `https://twinspotter.pallabdas.me/mcp`, over the
+simulated fleet. There is no ingest tool, and no authentication because nothing can be
+changed. Each client address (the proxy's `X-Forwarded-For` entry) may send 60 requests a
+minute (`TWINSPOTTER_MCP_PER_MINUTE`); above that the endpoint answers 429 with
+`Retry-After`. `TWINSPOTTER_MCP_HTTP=0` switches it off.
+
+Client configuration for MCP hosts that take a remote server by URL:
+
+```json
+{
+  "mcpServers": {
+    "twinspotter-fleet": {
+      "type": "http",
+      "url": "https://twinspotter.pallabdas.me/mcp"
+    }
+  }
+}
+```
+
+From Python with the SDK:
+
+```python
+import asyncio
+from mcp import Client
+
+async def main():
+    async with Client("https://twinspotter.pallabdas.me/mcp") as c:
+        print([t.name for t in (await c.list_tools()).tools])
+        print((await c.call_tool("fleet_summary", {})).structured_content)
+
+asyncio.run(main())
+```
+
+Locally the endpoint is `http://127.0.0.1:8787/mcp` once `serve` is running.
+
 ## Tests
 
 ```bash
@@ -239,9 +317,11 @@ The suite covers contract validation (each rule), idempotent ingest and conflict
 homes and incident filters, notices (kind, home status, escalation, campaigns of notices,
 summary counts), campaign windowing and splitting, readiness ranking and
 tie-breaks, explanation templates in three languages, the seed command, the
-development seed generator, the MCP tools both in memory and over a real stdio
-subprocess, hosting (read-only ingest, serving the dashboard), the operator assistant
-and machine translation.
+development seed generator, the MCP tools in memory, over a real stdio subprocess and
+over streamable HTTP at `/mcp` (with the per-client limit), hosting (read-only ingest,
+serving the dashboard), the live replay (time shifting, looping with fresh IDs, the
+contract check on replayed events, retention and the row cap, the health flag), the
+event feed, the operator assistant and machine translation.
 
 No test calls a real API. The assistant tests inject a fake Claude client (single tool,
 several tools in one turn and across turns, tool errors, the turn cap, request shape,

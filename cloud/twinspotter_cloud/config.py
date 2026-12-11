@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -33,6 +34,38 @@ def env_int(name: str, default: int, minimum: int = 0) -> int:
         return max(minimum, int(os.environ.get(name, "").strip()))
     except ValueError:
         return default
+
+
+def env_float(name: str, default: float, minimum: float = 0.0) -> float:
+    """Number setting from the environment; a missing or unparseable value gives the default."""
+    try:
+        value = float(os.environ.get(name, "").strip())
+    except ValueError:
+        return default
+    return max(minimum, value) if math.isfinite(value) else default
+
+
+def env_flag(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name, "").strip().lower()
+    if not value:
+        return default
+    return value in {"1", "true", "yes", "on"}
+
+
+def replay_enabled() -> bool:
+    """True when the service replays a simulated events file over wall-clock time (env TWINSPOTTER_REPLAY)."""
+    return env_flag("TWINSPOTTER_REPLAY")
+
+
+def replay_file() -> Path:
+    """Events file for replay (env TWINSPOTTER_REPLAY_FILE, default the showcase file of the benchmark)."""
+    value = os.environ.get("TWINSPOTTER_REPLAY_FILE", "").strip()
+    return Path(value) if value else CLOUD_DIR.parent / "bench" / "results" / "showcase_events.jsonl"
+
+
+def mcp_http_enabled() -> bool:
+    """True unless TWINSPOTTER_MCP_HTTP is set off: serve the read-only MCP tools at /mcp."""
+    return env_flag("TWINSPOTTER_MCP_HTTP", True)
 
 
 def anthropic_api_key() -> str | None:

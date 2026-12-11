@@ -156,6 +156,41 @@ class Store:
     def max_epoch(self) -> float | None:
         return self.scalar("SELECT MAX(ts_epoch) FROM events")
 
+    def count(self) -> int:
+        return self.scalar("SELECT COUNT(*) FROM events") or 0
+
+    # ---- retention (used by the replay of simulated data) ------------------------------
+
+    def prune(self, before_epoch: float, max_events: int | None = None) -> int:
+        """Delete events older than `before_epoch`, except the newest readiness report of each home, then
+        the oldest events beyond `max_events` (heartbeats first). Returns the number of events deleted."""
+        keep = (
+            "SELECT event_id FROM (SELECT event_id, ROW_NUMBER() OVER "
+            "(PARTITION BY home_id ORDER BY ts_epoch DESC, event_id DESC) AS rn "
+            "FROM events WHERE type = 'readiness_report') WHERE rn = 1"
+        )
+        with self._lock:
+            cur = self._conn.cursor()
+            deleted = cur.execute(
+                f"DELETE FROM events WHERE ts_epoch < ? AND event_id NOT IN ({keep})", (before_epoch,)
+            ).rowcount
+            if max_events is not None:
+                over = cur.execute("SELECT COUNT(*) FROM events").fetchone()[0] - max_events
+                for where in ("type = 'heartbeat'", f"event_id NOT IN ({keep})"):
+                    if over <= 0:
+                        break
+                    n = cur.execute(
+                        f"DELETE FROM events WHERE event_id IN "
+                        f"(SELECT event_id FROM events WHERE {where} ORDER BY ts_epoch, event_id LIMIT ?)",
+                        (over,),
+                    ).rowcount
+                    deleted += n
+                    over -= n
+            if deleted:
+                cur.execute("DELETE FROM translations WHERE event_id NOT IN (SELECT event_id FROM events)")
+            self._conn.commit()
+        return deleted
+
     # ---- translation cache -------------------------------------------------------------
 
     def get_translation(self, event_id: str, lang: str, version: str) -> dict[str, Any] | None:
