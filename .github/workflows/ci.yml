@@ -19,9 +19,28 @@ jobs:
         working-directory: cloud
         run: python -m pytest -q
 
+  dashboard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: dashboard/pnpm-lock.yaml
+      - name: Install
+        working-directory: dashboard
+        run: pnpm install --frozen-lockfile
+      - name: Build
+        working-directory: dashboard
+        run: pnpm build
+
   gate:
     if: always()
-    needs: [cloud]
+    needs: [cloud, dashboard]
     runs-on: ubuntu-latest
     steps:
       - name: All jobs passed

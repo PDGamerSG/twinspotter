@@ -1,0 +1,241 @@
+import * as React from "react"
+
+export type Severity = "info" | "warning" | "critical"
+export type HomeStatus = Severity | "ok"
+export type Lang = "en" | "hi" | "ta"
+export type Verdict = "wpa3_ready" | "needs_transition" | "legacy"
+
+export interface Evidence {
+  check: string
+  witness_id: string
+  observed: string
+  expected: string
+  weight: number
+}
+
+export interface Incident {
+  event_id: string
+  home_id: string
+  building_id: string | null
+  ts: string
+  type: "twin_detected" | "downgrade_attempt"
+  severity: Severity
+  ssid: string
+  subject_bssid: string
+  bssid_cloned: boolean
+  score: number
+  witnesses_total: number
+  witnesses_heard: string[]
+  evidence: Evidence[]
+  attacker_fp: string
+  time_to_detect_ms: number
+  advertised_security: string
+  client_id: string | null
+}
+
+export interface Device {
+  device_id: string
+  vendor: string
+  model_hint: string
+  wifi_gen: number
+  caps: Record<string, boolean>
+  verdict: Verdict
+}
+
+export interface PlanStep {
+  step: number
+  action: string
+  detail: string
+}
+
+export interface ReadinessReport {
+  event_id: string
+  ts: string
+  home_score: number
+  security_mode: "WPA2" | "WPA3-transition" | "WPA3"
+  devices: Device[]
+  plan: PlanStep[]
+}
+
+export interface Heartbeat {
+  event_id: string
+  ts: string
+  witnesses_online: number
+  frames_processed: number
+  cpu_pct: number
+  mem_mb: number
+}
+
+export interface HomeRow {
+  home_id: string
+  building_id: string | null
+  last_seen: string
+  events: number
+  protected: boolean
+  status: HomeStatus
+  incident_count: number
+  open_incidents: number
+  last_incident: string | null
+  readiness_score: number | null
+  security_mode: string | null
+  blocking_devices: number | null
+  device_count: number | null
+  witnesses_online: number | null
+  heartbeat_ts: string | null
+  campaign_ids: string[]
+}
+
+export interface HomeDetail extends HomeRow {
+  readiness: ReadinessReport | null
+  readiness_history: { ts: string; home_score: number }[]
+  heartbeat: Heartbeat | null
+  heartbeat_history: { ts: string; witnesses_online: number; cpu_pct: number; mem_mb: number }[]
+  incidents: Incident[]
+  witnesses_seen: string[]
+  witnesses_total: number | null
+}
+
+export interface FleetSummary {
+  fleet_clock: string | null
+  open_window_hours: number
+  events_total: number
+  homes_total: number
+  homes_protected: number
+  buildings: number
+  witnesses_online: number
+  open_incidents: number
+  open_critical: number
+  open_warning: number
+  homes_with_open_incidents: number
+  open_by_type: Record<string, number>
+  campaigns_total: number
+  active_campaigns: number
+  homes_with_report: number
+  median_readiness: number | null
+  homes_ready_for_wpa3_only: number
+}
+
+export interface BlockingModel {
+  rank: number
+  vendor: string
+  model_hint: string
+  homes_blocked: number
+  share_of_homes: number
+  sole_blocker_homes: number
+  devices: number
+  legacy: number
+  needs_transition: number
+  wifi_gens: number[]
+  missing_caps: string[]
+  home_ids: string[]
+}
+
+export interface FleetReadiness {
+  homes_with_report: number
+  distribution: { range: string; min: number; max: number; homes: number }[]
+  median_score: number | null
+  mean_score: number | null
+  homes_ready_for_wpa3_only: number
+  security_modes: Record<string, number>
+  device_verdicts: Record<Verdict, number>
+  blocking_models: BlockingModel[]
+}
+
+export interface CampaignHome {
+  home_id: string
+  building_id: string | null
+  first_seen: string
+  last_seen: string
+  events: number
+  event_ids: string[]
+  types: string[]
+  max_severity: Severity
+  max_score: number
+  ssids: string[]
+  bssid_cloned: boolean
+  witnesses_heard: string[]
+}
+
+export interface Campaign {
+  campaign_id: string
+  attacker_fp: string
+  home_count: number
+  homes: CampaignHome[]
+  buildings: string[]
+  homes_without_building: number
+  first_seen: string
+  last_seen: string
+  span_minutes: number
+  event_count: number
+  event_types: Record<string, number>
+  max_severity: Severity
+  max_score: number
+  subject_bssids: string[]
+  advertised_security: string[]
+  active: boolean
+}
+
+export interface CampaignList {
+  window_hours: number
+  min_homes: number
+  count: number
+  campaigns: Campaign[]
+}
+
+export interface Explanation {
+  event_id: string
+  event_type: string
+  home_id: string
+  ts: string
+  severity: Severity
+  lang: Lang
+  title: string
+  what_happened: string
+  what_it_means: string
+  what_to_do: string
+  urgency: string
+  evidence: string[]
+  steps: string[]
+  fields_used: string[]
+}
+
+const BASE = import.meta.env.VITE_API_BASE ?? ""
+
+export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, { signal })
+  if (!r.ok) {
+    let detail = `${r.status} ${r.statusText}`
+    try {
+      const body = await r.json()
+      if (body?.detail) detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail)
+    } catch {
+      /* keep status text */
+    }
+    throw new Error(detail)
+  }
+  return (await r.json()) as T
+}
+
+export interface ApiState<T> {
+  data: T | undefined
+  error: Error | undefined
+  loading: boolean
+}
+
+/** Fetch a GET endpoint; refetches when `path` changes. Pass null to skip. */
+export function useApi<T>(path: string | null): ApiState<T> {
+  const [state, setState] = React.useState<ApiState<T>>({ data: undefined, error: undefined, loading: !!path })
+  React.useEffect(() => {
+    if (!path) return
+    const ctrl = new AbortController()
+    setState((s) => ({ ...s, loading: true, error: undefined }))
+    getJSON<T>(path, ctrl.signal)
+      .then((data) => setState({ data, error: undefined, loading: false }))
+      .catch((error: Error) => {
+        if (ctrl.signal.aborted) return
+        setState({ data: undefined, error, loading: false })
+      })
+    return () => ctrl.abort()
+  }, [path])
+  return state
+}
