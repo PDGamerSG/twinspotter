@@ -36,6 +36,20 @@ The dashboard has three views:
   `known_neighbours` (from `GET /v1/homes/{id}/allowlist`), each with who added it, when and
   the note, entries revoked by a later alarm struck through, the version, and the exact
   payload the gateway would receive. The sync is simulated.
+- **Migration what-if** panel (Home view, under the plan; `src/components/migration-whatif.tsx`). Pill tabs for
+  the target configurations (current mode, WPA3 transition, WPA3 Compatibility Mode, WPA3-only, Wi-Fi 7 multi-link)
+  with the blocked count on each tab. For the selected target: the TR-181 `ModeEnabled` value, fine / degraded /
+  blocked counts, whether the home could move with no device blocked, the rule, and one row per device with its
+  result, the capabilities it lacks, the reason and any note; a result the data cannot settle carries a dashed
+  "low confidence" or "medium confidence" badge (for example RSN Override support in Compatibility Mode, or SAE in
+  a WPA2-only home). **Export USP plan** opens the dry-run TR-369 USP `Set` operations
+  (`GET /v1/homes/{id}/plan/usp`) for the migration plan or for the selected target: the operations as a list,
+  the manual steps, and the full JSON with a **Copy JSON** button. Labelled as simulated data and as a dry run:
+  nothing is sent to a gateway. Data from `GET /v1/homes/{id}/whatif`; rules in `../cloud/README.md`.
+- **Ready for each target** panel (Fleet view, under the blocking models): per target, homes that could switch
+  today with no device blocked (bar and count out of homes with a report), the two device models that block it
+  most, homes with a single blocker, homes blocked only where SAE support is not visible, and for Compatibility
+  Mode and Wi-Fi 7 how many devices are uncertain or lose multi-link. From `GET /v1/fleet/whatif?limit=3`.
 - **Campaigns** (`/campaigns`): homes that saw the same transmitter, with a per-home
   timeline (notices drawn as grey squares) and a 6 h / 24 h / 72 h correlation window
   switch. Each campaign is marked confirmed (an alarm or warning in some home) or
