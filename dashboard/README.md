@@ -1,14 +1,23 @@
 # TwinSpotter Fleet dashboard
 
-Operator dashboard for an ISP network-operations team. It reads everything from the
-Fleet API (`../cloud`) and has three views:
+Operator dashboard for an ISP network-operations team, with a product landing page in
+front of it. It reads everything from the Fleet API (`../cloud`).
+
+- **Landing** (`/`): what TwinSpotter is, an animated floor plan (a twin outside the wall,
+  the gateway's range misses it, a mesh node's range catches it; static with reduced
+  motion), how it works (Witness, Ready, Fleet), alarm versus "To confirm", the measured
+  results labelled "Simulation" (numbers only from `bench/results/summary.md`, evaluation
+  seeds 4000-4149), their limits, and how they were measured.
+
+The dashboard has three views:
 
 - **Fleet** (`/fleet`): homes protected, open incidents (alarms and warnings), notices to
   confirm, active campaigns (confirmed only, with the count of unconfirmed ones), homes ready
   for WPA3-only, median readiness, the readiness distribution, the ranked device models
-  that block WPA3-only, every home (with a "To confirm" column), and the latest incidents
-  with an All / Alarms / Warnings / To confirm filter (`/v1/incidents?kind=`).
-- **Home** (`/homes/:homeId`): incident timeline with a kind badge per event (alarm,
+  that block WPA3-only, every home (search by home or building, status filter pills,
+  12 per page, with a "To confirm" column), the recent-events list and the latest
+  incidents with an All / Alarms / Warnings / To confirm filter (`/v1/incidents?kind=`).
+- **Home** (`/homes/:homeId`): a searchable home picker (home or building), incident timeline with a kind badge per event (alarm,
   warning, or "To confirm" for a notice; an escalated notice is marked); for the selected
   incident, which witness heard the transmitter and which did not, and each check's
   observed value against the learned profile; the plain-language explanation with an
@@ -18,6 +27,13 @@ Fleet API (`../cloud`) and has three views:
   timeline (notices drawn as grey squares) and a 6 h / 24 h / 72 h correlation window
   switch. Each campaign is marked confirmed (an alarm or warning in some home) or
   unconfirmed (notices only); homes that only saw notices are marked "To confirm".
+
+**Live updates.** Every view polls the API every 12 s and pauses while the tab is hidden.
+The recent-events list reads `GET /v1/feed?limit=12` when `GET /v1/health` carries a
+`replay` field (an API without it has no feed), and falls back to `/v1/incidents?limit=12`
+otherwise or on a 404. The header shows "Live · simulated replay" when health reports
+`replay: true`, otherwise "Snapshot". Events that arrive with a poll slide into the list,
+and each new alarm raises a toast with a link to its home.
 
 A **notice** is a new network with a home's name and a BSSID that is not the home's, with
 no sign of harm (see `../cloud/README.md`, "Notices and alarms"). It is never shown in the
@@ -44,7 +60,8 @@ its own:
 
 Stack: Vite, React 19, TypeScript, Tailwind CSS 4, shadcn/ui (Base UI primitives,
 installed with `shadcn` CLI into `src/components/ui`), recharts through the shadcn
-`chart` component, NumberFlow, react-router. The assistant panel is composed from the
+`chart` component, NumberFlow, motion, Sonner (through the shadcn `sonner` component),
+the shadcn `combobox` for the home picker, react-router. The assistant panel is composed from the
 shadcn chat primitives that the AI Elements Base UI patterns use (`sheet`,
 `message-scroller`, `message`, `bubble`, `trace`, `input-group`), installed with the
 shadcn CLI and styled by the same tokens as the rest of the dashboard.
@@ -88,27 +105,25 @@ pnpm preview        # serves dist/ on 5273 with the same /v1 proxy
 
 ## Design choices
 
-- **Palette**: cool slate neutrals (hue 250) and a petrol-blue signal colour as primary,
-  chosen to read as calm infrastructure rather than as an alert board. Three status
-  colours carry meaning only: critical red, warning amber, OK green. The readiness chart
-  uses a single-hue petrol ramp (light = low score, dark = high). Dark mode uses a
-  deep navy-slate base with a brighter cyan primary. Tokens live in `src/index.css`;
-  status colours are also `Badge` variants (`critical`, `warning`, `ok`, `info`).
-- **Typography**: IBM Plex Sans for interface text, IBM Plex Mono for identifiers
-  (home IDs, BSSIDs, fingerprints, device IDs) and measured values so they can be
-  compared by eye, IBM Plex Sans Devanagari for Hindi and Noto Sans Tamil for Tamil.
-  Fonts are bundled through Fontsource; nothing loads from a CDN. Tabular figures on.
-- **Radius**: 4 px on cards and controls, 2 to 3 px on badges and small elements. Hard
-  edges and hairline borders, as in an operations console. Base style: shadcn `mira`
-  (compact controls, dense tables), then re-themed.
-- **Motion**: one animated moment per page. Fleet: the headline figures count up once
-  (NumberFlow). Campaigns: a slow pulse on campaigns that are still active (disabled
-  with reduced motion). Home: none. The assistant sheet uses the stock sheet slide and
-  a shimmer on the "Querying fleet data" line while a question runs; both are component
-  defaults, and the shimmer is off with reduced motion.
-- **Honesty labels**: a "Simulated data" badge in the header and a footer note on every
-  page; every time is UTC; "open" and "active" are defined in the footer.
-- Theme: the header button or the `D` key switches light and dark.
+- **Look**: warm light-grey canvas (`#EFEFEE`) with white panels at a 24 px radius and
+  almost no shadow, near-black ink and mid-grey secondary text. Primary buttons are black
+  pills, secondary buttons 6 % black pills; filters are pill tabs on a grey track.
+- **Colour**: nearly monochrome with one accent, signal blue, used for witness range,
+  selection, focus and readiness bars (the readiness chart is a single-hue blue ramp).
+  Status colours carry meaning only: alarm red, warning amber, OK green. A notice
+  ("To confirm") is never red: it uses a dashed neutral badge and panel. Light only; the
+  earlier dark mode and its toggle were removed.
+- **Typography**: Nunito (800-900, tight tracking) for headings and big numbers, Geist for
+  interface text, Geist Mono for identifiers (home IDs, BSSIDs, fingerprints, device IDs)
+  and measured values, IBM Plex Sans Devanagari for Hindi and Noto Sans Tamil for Tamil.
+  All bundled through Fontsource; nothing loads from a CDN. Tabular figures on.
+- **Motion**: one standout moment per page. Landing: the floor-plan story (motion). Fleet:
+  headline figures count up and roll when a poll changes them (NumberFlow); new events slide
+  into the recent-events list. Campaigns: a slow pulse on active confirmed campaigns. Home:
+  none. All of it is off with reduced motion. Toasts use Sonner.
+- **Honesty labels**: a "Simulated data" label in the header and a footer note on every
+  page; the landing page labels its results "Simulation" and states their limits; every
+  time is UTC.
 
 Section headings inside the explanation card ("What happened", "What it means", and so
 on) are English interface labels; the explanation text itself comes from the API in the
