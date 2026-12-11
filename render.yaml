@@ -6,6 +6,8 @@ services:
     region: singapore
     dockerfilePath: ./Dockerfile
     healthCheckPath: /v1/health
+    domains:
+      - twinspotter.pallabdas.me
     envVars:
       - key: TWINSPOTTER_READ_ONLY
         value: "1"
