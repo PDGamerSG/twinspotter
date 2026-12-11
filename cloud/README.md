@@ -914,6 +914,37 @@ no heartbeat, gaps in the series, the HTTP routes and `now`, the MCP tool, and t
 transform: deterministic plan, homes with incidents spared, rewritten heartbeats, a fresh replay
 that opens with the issues, and the showcase file not all green).
 
+## Buildings and the weekly report
+
+`buildings.py`, one `include_router` line in `api.py`. The contract carries a `building_id` and nothing
+about where a home sits inside a building, so these endpoints group by building and order by home id
+or by time, never by position.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /v1/buildings` | One row per building: homes, homes by status (the fleet page's rule, triage included), alarms and notices raised in the 24 h and 7 days before the fleet clock, active campaigns touching it, homes per deployment tier (installed and online, as the health page computes them) and per witness-health status. Stand-alone homes are only counted (`homes_without_building`). |
+| `GET /v1/buildings/{building_id}` | The building's row, its roster ordered by home id (status, tier, witnesses online of installed, last event time, type and kind, last incident, open alarms and notices) and `sightings`: for each campaign touching the building (the same clustering as `/v1/fleet/campaigns`), its homes here in the order they first saw the transmitter, with `offset_s` from the first. 404 for an unknown building. |
+| `GET /v1/reports/weekly?building_id=&format=json\|csv` | The 7 days before the fleet clock, per building or for one: alarms, warnings and notices; alarms and notices per evidence check (an event counts once per distinct check); the triage state of those incidents (`open`, `acknowledged`, `resolved`, `known_neighbour`); household answers about them; homes whose witness health is worse at the end of the week than at its start; delivery lag (median, max, events over the threshold). `format=csv` is a download (`Content-Disposition: attachment`) with a header row, one row per building, and `alarm_check_<check>` / `notice_check_<check>` columns. |
+
+- **Simulated data is labelled.** On the replayed demo every answer has `simulated: true`,
+  `data_source: "simulation"` and a `note` saying so; the CSV's first column is `data_source`.
+- **Triage states as they are.** The report counts the states `triage.py` stores. There is no
+  separate "confirmed" or "dismissed" state: `acknowledged` means someone is on it, `resolved`
+  closes an incident, `known_neighbour` allowlists a notice's BSSID.
+- **Household answers** are the ones stored for every operator. On the read-only demo a visitor's
+  answers live in their browser session and are not in the report.
+- **Witness health over the week** compares each home as `/v1/fleet/health` judges it at the start
+  and at the end of the week. A home that was not reporting at the start is compared from healthy.
+
+The dashboard's `/buildings` page shows one card per building and `/buildings/:id` a roster of
+tiles (by home id, coloured by status) with a scrubber that lights the tiles in the order of
+sightings of a campaign. Both have a "Download weekly report (CSV)" button.
+
+Tests: `test_buildings.py` (two buildings and a stand-alone home: status, alarm and notice windows,
+tiers installed and online, triage changing the status counts, the roster and its last events, the
+order of sightings across buildings, 404s, the weekly report in JSON and CSV, triage and household
+answers in the report, witness health that got worse, delivery lag, and the simulation label).
+
 ## Fleet search (command menu)
 
 `GET /v1/search?q=<text>&limit=<n>` (default 20, at most 50) backs the dashboard's command menu
