@@ -6,6 +6,7 @@ section 8 of the design and `contracts/sample_events.jsonl`.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import re
 import uuid
@@ -47,9 +48,12 @@ def event_id(home_id: str, etype: str, t: float, key: str = "") -> str:
     return str(uuid.uuid5(_NS, f"{home_id}|{etype}|{t:.6f}|{key}"))
 
 
-def hashed_id(home_id: str, mac: str, prefix: str = "dev-") -> str:
-    """Hashed client address. Salted with the home ID, so it cannot be joined across homes."""
-    return prefix + hashlib.sha256(f"{home_id}|{mac.lower()}".encode()).hexdigest()[:6]
+def hashed_id(home_id: str, mac: str, prefix: str = "dev-", key: Optional[bytes] = None) -> str:
+    """Hashed client address. Salted with the home ID, so it cannot be joined across homes. With `key` (the home's
+    pseudonym key, see pseudonym.py) it is an HMAC, which cannot be recomputed without the key; same shape."""
+    msg = f"{home_id}|{mac.lower()}".encode()
+    digest = hmac.new(key, msg, hashlib.sha256) if key else hashlib.sha256(msg)
+    return prefix + digest.hexdigest()[:6]
 
 
 def _common(home: dict, etype: str, t: float, severity: str, key: str) -> dict:

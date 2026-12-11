@@ -33,6 +33,7 @@ from typing import Optional
 from . import events as E
 from . import features as F
 from .params import Params
+from .pseudonym import device_id
 from .witness import (DOWNGRADE_CHECKS, HARM_CHECKS, NOTICE_CHECKS, NOTICE_CONTEXT, TWIN_CHECKS, Evidence,
                       HomeState, Witness)
 
@@ -226,6 +227,6 @@ class Consensus:
             attacker_fp=attacker_fingerprint(fp, sec, subject, cloned),
             time_to_detect_ms=(now - min(e.first_t for e in (ttd_from or used))) * 1000.0,
             advertised_security=sec or "UNKNOWN",
-            client_id=E.hashed_id(home["home_id"], client) if client else None,
+            client_id=device_id(home, client) if client else None,
             severity=severity,
         )
