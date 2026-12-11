@@ -436,6 +436,8 @@ def create_app(
     from .whatif_routes import build_router as whatif_router  # migration what-if and dry-run USP plan
     app.include_router(whatif_router(store, queries_for))
     integrations.mount(app, store, queries_for, replay)  # export, webhooks, delivery lag
+    from .household import build_router as household_router  # household confirmation of notices
+    app.include_router(household_router(store, queries_for, sessions, session_triage, clock))
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
 

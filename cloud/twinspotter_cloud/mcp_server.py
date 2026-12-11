@@ -198,6 +198,8 @@ def build_server(store: Store) -> MCPServer:
 
     from .whatif_routes import register_mcp_tools  # migration what-if and dry-run USP plan tools
     register_mcp_tools(mcp, store)
+    from .household import register_mcp_tools as household_tools  # household answer state, read-only
+    household_tools(mcp, store)
     return mcp
 
 

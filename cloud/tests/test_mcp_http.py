@@ -22,6 +22,7 @@ TOOLS = {
     "home_migration_whatif",
     "fleet_migration_whatif",
     "home_usp_plan",
+    "household_answers",
 }
 HEADERS = {"accept": "application/json, text/event-stream", "content-type": "application/json"}
 INIT = {
