@@ -165,6 +165,13 @@ def test_partial_bssid(store, fleet):
     assert ids(r, "bssid") == ["12:34:56:aa:bb:cc"] and r[0]["match"] == "substring"
 
 
+def test_hrefs_keep_odd_ids_inside_one_path_segment(store):
+    store.ingest([twin("home/../x?y#z", "2026-12-11T08:00:00Z", building_id="b 1/2")])
+    r = search(store, "home/")
+    assert r[0]["href"] == "/homes/home%2F..%2Fx%3Fy%23z"
+    assert search(store, "b 1/")[0]["href"] == "/buildings/b%201%2F2"
+
+
 # ---- input handling -------------------------------------------------------------------------------------------
 
 

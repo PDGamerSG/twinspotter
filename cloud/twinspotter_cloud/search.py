@@ -27,6 +27,7 @@ themselves). Queries shorter than 2 characters return nothing; longer ones are c
 from __future__ import annotations
 
 import re
+from urllib.parse import quote
 from datetime import datetime, timezone
 from typing import Any
 
@@ -107,8 +108,13 @@ def _result(kind: str, id_: str, label: str, href: str, detail: str, rank: int, 
     }
 
 
+def _path(segment: str) -> str:
+    """An id as one URL path segment, query value or fragment (ids come from the field; keep them inert)."""
+    return quote(segment, safe="")
+
+
 def _event_href(home_id: str, event_id: str) -> str:
-    return f"/homes/{home_id}?event={event_id}"
+    return f"/homes/{_path(home_id)}?event={_path(event_id)}"
 
 
 def search(store: Store, q: str | None, limit: int = DEFAULT_LIMIT) -> list[dict[str, Any]]:
@@ -133,7 +139,7 @@ def search(store: Store, q: str | None, limit: int = DEFAULT_LIMIT) -> list[dict
     ):
         where = f"Building {r['building']}" if r["building"] else "No building"
         detail = f"{where}, {_plural(r['incidents'], 'incident')}, last event {_short(r['last'])}"
-        out.append(_result("home", r["home_id"], r["home_id"], f"/homes/{r['home_id']}", detail, r["rank"], r["last"]))
+        out.append(_result("home", r["home_id"], r["home_id"], f"/homes/{_path(r['home_id'])}", detail, r["rank"], r["last"]))
 
     # buildings
     for r in store.rows(
@@ -145,7 +151,7 @@ def search(store: Store, q: str | None, limit: int = DEFAULT_LIMIT) -> list[dict
     ):
         b = r["building_id"]
         detail = f"{_plural(r['homes'], 'home')}, last event {_short(r['last'])}"
-        out.append(_result("building", b, b, f"/buildings/{b}", detail, r["rank"], r["last"]))
+        out.append(_result("building", b, b, f"/buildings/{_path(b)}", detail, r["rank"], r["last"]))
 
     # events
     for r in store.rows(
@@ -220,7 +226,7 @@ def search(store: Store, q: str | None, limit: int = DEFAULT_LIMIT) -> list[dict
         detail = (f"{state.capitalize()} campaign, fingerprint {c['attacker_fp']}, "
                   f"{_plural(c['home_count'], 'home')}, last seen {_short(_epoch(c['last_seen']))}")
         out.append(
-            _result("campaign", c["campaign_id"], c["campaign_id"], f"/campaigns#{c['campaign_id']}", detail, rank,
+            _result("campaign", c["campaign_id"], c["campaign_id"], f"/campaigns#{_path(c['campaign_id'])}", detail, rank,
                     _epoch(c["last_seen"]))
         )
 
