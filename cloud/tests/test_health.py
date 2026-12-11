@@ -1,8 +1,9 @@
-"""Witness health and coverage posture: delivery rate, stale homes, offline witnesses, budgets, tiers and the MCP
-tool."""
+"""Witness health and coverage posture: delivery rate, stale homes, offline witnesses, budgets, tiers, the scripted
+replay issues and the MCP tool."""
 
 from __future__ import annotations
 
+import pathlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -12,10 +13,13 @@ from mcp import Client
 from factories import heartbeat, twin
 from twinspotter_cloud.api import create_app
 from twinspotter_cloud.health import HealthSettings, fleet_health, home_health, tier_of
+from twinspotter_cloud.health_sim import apply_health_issues, plan_health_issues
 from twinspotter_cloud.mcp_server import build_server
+from twinspotter_cloud.replay import Replay, ReplaySettings, load_events
 
 CLOCK = datetime(2026, 12, 11, 12, 0, tzinfo=timezone.utc)
 HOUR = 3600.0
+SHOWCASE = pathlib.Path(__file__).resolve().parents[2] / "bench" / "results" / "showcase_events.jsonl"
 
 
 def iso(dt: datetime) -> str:
@@ -199,3 +203,85 @@ async def test_mcp_fleet_health(fleet):
         assert r.structured_content["status"] == "degraded" and "series" not in r.structured_content
         r = await c.call_tool("fleet_health", {"home_id": "home-nope"})
         assert r.is_error
+
+
+# ---- scripted issues in the replay ----------------------------------------------------------------------------
+
+
+def replay_timeline() -> list[dict]:
+    """A week of 3-hourly heartbeats for eight homes of each tier, phases spread over the 3 h."""
+    origin = datetime(2026, 12, 4, tzinfo=timezone.utc)
+    out = []
+    for tier in (1, 2, 3):
+        for n in range(8):
+            for k in range(56):
+                out.append(heartbeat(f"home-{tier}{n}", iso(origin + timedelta(hours=3 * k, minutes=30 + 20 * n)),
+                                     witnesses_online=tier, cpu_pct=0.2, mem_mb=100.0, frames_processed=3000))
+    # a home with an incident is never scripted
+    out.append(twin("home-30", iso(origin + timedelta(hours=40)), witnesses_total=3))
+    return out
+
+
+def replay_settings(tmp_path, **over) -> ReplaySettings:
+    base = dict(file=tmp_path / "x.jsonl", lead_hours=2.0, period_hours=168.0, retention_hours=192.0,
+                health_issues=True)
+    base.update(over)
+    return ReplaySettings(**base)
+
+
+def test_plan_is_deterministic_and_spares_homes_with_incidents(store, tmp_path):
+    r = Replay(store, replay_timeline(), replay_settings(tmp_path))
+    kinds = [i.kind for i in r.health_issues]
+    assert kinds == ["witness_offline", "witness_offline", "witness_offline", "heartbeat_gap", "cpu_over_budget"]
+    homes = [i.home_id for i in r.health_issues]
+    assert len(set(homes)) == 5 and "home-30" not in homes
+    assert all(h.startswith("home-3") for h in homes[:3]) and homes[3].startswith("home-2") and homes[4].startswith("home-1")
+    again = Replay(store, replay_timeline(), replay_settings(tmp_path))
+    assert again.health_issues == r.health_issues
+    assert Replay(store, replay_timeline(), replay_settings(tmp_path, health_issues=False)).health_issues == []
+    st = r.status()["health_issues"]
+    assert all(s["simulated"] and "scripted" in s["note"] for s in st)
+
+
+def test_apply_rewrites_only_heartbeats_in_the_window(store, tmp_path):
+    r = Replay(store, replay_timeline(), replay_settings(tmp_path, health_issues=False))
+    issues = plan_health_issues(r.timeline, r.period)
+    out = apply_health_issues(r.timeline, issues)
+    gap = next(i for i in issues if i.kind == "heartbeat_gap")
+    assert len(r.timeline) - len(out) == sum(1 for off, ev in r.timeline if gap.holds(ev, off))
+    off = next(i for i in issues if i.kind == "witness_offline")
+    rewritten = [ev for o, ev in out if off.holds(ev, o)]
+    assert rewritten and all(ev["witnesses_online"] == 2 and ev["frames_processed"] == 2000 for ev in rewritten)
+    assert all(ev["witnesses_online"] == 3 for o, ev in out if ev["home_id"] == off.home_id and not off.holds(ev, o))
+    cpu = next(i for i in issues if i.kind == "cpu_over_budget")
+    assert {ev["cpu_pct"] for o, ev in out if cpu.holds(ev, o)} == {3.1}
+    # the source events are not modified in place
+    assert all(ev["witnesses_online"] == 3 for o, ev in r.timeline if ev["home_id"] == off.home_id)
+
+
+def test_fresh_replay_opens_with_issues(store, tmp_path):
+    now = datetime(2027, 3, 1, 12, tzinfo=timezone.utc).timestamp()
+    r = Replay(store, replay_timeline(), replay_settings(tmp_path), clock=lambda: now)
+    r.seed(now)
+    h = fleet_health(store, HealthSettings(), simulated_issues=r.status()["health_issues"])
+    codes = {(i["home_id"], r_["code"]) for i in h["issues"] for r_ in i["reasons"]}
+    by_kind = {i.kind: [x.home_id for x in r.health_issues if x.kind == i.kind] for i in r.health_issues}
+    assert {(hid, "witness_offline") for hid in by_kind["witness_offline"][:2]} <= codes
+    assert (by_kind["heartbeat_gap"][0], "stale") in codes
+    assert (by_kind["cpu_over_budget"][0], "cpu_over_budget") in codes
+    assert h["homes"]["stale"] == 1 and h["homes"]["degraded"] == 3
+    assert len(h["simulated_issues"]) == 5
+
+
+@pytest.mark.skipif(not SHOWCASE.exists(), reason="showcase file not present")
+def test_showcase_replay_is_not_all_green(store, tmp_path):
+    now = datetime(2027, 3, 1, 12, tzinfo=timezone.utc).timestamp()
+    s = replay_settings(tmp_path, file=SHOWCASE, wan_outages=3)
+    r = Replay(store, load_events(SHOWCASE), s, clock=lambda: now)
+    r.seed(now)
+    h = fleet_health(store, HealthSettings())
+    assert h["homes"]["total"] == 134 and h["homes"]["stale"] == 1 and h["homes"]["degraded"] >= 3
+    tiers = {t["tier"]: t["homes_installed"] for t in h["posture"]["tiers"]}
+    assert tiers == {"gateway_only": 11, "one_node": 25, "two_nodes": 98}
+    assert h["posture"]["homes_that_would_gain"] == 36
+    assert h["resources"]["homes_over_budget"] == 1
