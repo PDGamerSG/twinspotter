@@ -294,7 +294,7 @@ def create_app(
             "state": state,
             "note": note,
             "actor": "demo visitor" if session_triage else "operator",
-            "updated_at": format_utc(datetime.now(timezone.utc)),
+            "updated_at": format_utc(datetime.now(timezone.utc).replace(microsecond=0)),
         }
         headers: dict[str, str] = {}
         sid = None

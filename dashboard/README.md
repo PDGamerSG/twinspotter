@@ -23,6 +23,19 @@ The dashboard has three views:
   observed value against the learned profile; the plain-language explanation with an
   English / Hindi / Tamil switch and a note for each newer check; the device readiness
   table; the migration plan, whose last step can be "Turn on Transition Disable".
+- **Triage** (on the Home view and in the Fleet view's latest incidents). Pill buttons answer an
+  incident: **Known neighbour** (notices only: adds the BSSID to the home's allowlist and
+  closes the notice), **Acknowledge** (stays open, marked as being handled) and **Resolve**
+  (closes it). Each opens a confirm popover with a short note field; **Reopen** undoes a
+  decision. On the Home view the buttons sit under the selected timeline entry. The change
+  shows at once (optimistic), every query refetches when the API answers, and a Sonner toast
+  offers Undo for ten seconds. State badges read Acknowledged, Resolved, Known neighbour, or
+  "Known neighbour · allowlisted" for a later notice that the allowlist suppresses. New
+  replayed notices keep arriving as open.
+- **Allowlist** panel (Home view, right column): the BSSIDs that sync back to the gateway as
+  `known_neighbours` (from `GET /v1/homes/{id}/allowlist`), each with who added it, when and
+  the note, entries revoked by a later alarm struck through, the version, and the exact
+  payload the gateway would receive. The sync is simulated.
 - **Campaigns** (`/campaigns`): homes that saw the same transmitter, with a per-home
   timeline (notices drawn as grey squares) and a 6 h / 24 h / 72 h correlation window
   switch. Each campaign is marked confirmed (an alarm or warning in some home) or
@@ -34,6 +47,13 @@ The recent-events list reads `GET /v1/feed?limit=12` when `GET /v1/health` carri
 otherwise or on a 404. The header shows "Live · simulated replay" when health reports
 `replay: true`, otherwise "Snapshot". Events that arrive with a poll slide into the list,
 and each new alarm raises a toast with a link to its home.
+
+**Triage on the public demo.** The hosted API is read-only. The dashboard keeps a random
+session id in `localStorage` and sends it as `X-TwinSpotter-Session` on every request; in
+read-only mode the API keeps that session's triage in memory for an hour and shows it to that
+browser only, so each visitor can try triage without changing what others see. Popovers,
+toasts and the Allowlist panel say so. Against an API that is not read-only, triage is shared
+by every operator. There is no login (see `../cloud/README.md`).
 
 A **notice** is a new network with a home's name and a BSSID that is not the home's, with
 no sign of harm (see `../cloud/README.md`, "Notices and alarms"). It is never shown in the
@@ -60,7 +80,8 @@ its own:
 
 Stack: Vite, React 19, TypeScript, Tailwind CSS 4, shadcn/ui (Base UI primitives,
 installed with `shadcn` CLI into `src/components/ui`), recharts through the shadcn
-`chart` component, NumberFlow, motion, Sonner (through the shadcn `sonner` component),
+`chart` component, NumberFlow, motion, Sonner (through the shadcn `sonner` component), the
+shadcn `popover` (Base UI) for triage confirmations,
 the shadcn `combobox` for the home picker, react-router. The assistant panel is composed from the
 shadcn chat primitives that the AI Elements Base UI patterns use (`sheet`,
 `message-scroller`, `message`, `bubble`, `trace`, `input-group`), installed with the
