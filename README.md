@@ -8,7 +8,7 @@ TwinSpotter uses a home's own mesh nodes as mutual witnesses to detect evil twin
 
 | Path | What it is |
 |---|---|
-| `edge/` | Detection engine for the gateway and mesh nodes (Witness and Ready) |
+| `edge/` | Detection engine for the gateway and mesh nodes (Witness and Ready), with a store-and-forward uplink that holds events on the gateway while the link to the cloud is down |
 | `sim/` | Home and attack simulator that writes capture files; it never transmits |
 | `bench/` | Benchmark runner and results |
 | `cloud/` | Fleet service: event ingest, campaigns, readiness ranking, explanations, MCP tools |
