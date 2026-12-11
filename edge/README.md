@@ -77,6 +77,87 @@ prompt to confirm it, because from the radio alone it looks the same as a same-n
 (`spoofed_deauth`), a home client that joins it and stays (`client_capture`), security weak enough to harm a home
 device (`rsn_downgrade`) or a copy of the home's beacon elements (`element_copy`).
 
+## Send events to the fleet cloud (store and forward)
+
+Detection happens on the gateway; the cloud only joins events across homes. When the WAN link to the cloud is down,
+the gateway keeps detecting and its events wait in a spool on disk until the link returns ("WAN disconnection
+freeze"). The uplink is the WAN side only: it sends HTTP requests to the cloud and never touches the radio. Nothing
+in TwinSpotter transmits an 802.11 frame.
+
+```sh
+# run the engine and deliver as it goes; --out still writes the JSON lines file
+python -m twinspotter_edge run --home home.json --pcap gw=gw.pcap --out events.jsonl \
+    --uplink https://fleet.example --spool /var/lib/twinspotter/spool.db
+
+# spool only (no sender in this process)
+python -m twinspotter_edge run --home home.json --pcap gw=gw.pcap --spool /var/lib/twinspotter/spool.db
+
+# drain a spool once (exit 0 when empty, 3 if events remain after --timeout), or follow it as a service
+python -m twinspotter_edge uplink --spool /var/lib/twinspotter/spool.db --url https://fleet.example --timeout 300
+python -m twinspotter_edge uplink --spool /var/lib/twinspotter/spool.db --url https://fleet.example --follow
+python -m twinspotter_edge uplink --spool /var/lib/twinspotter/spool.db --status     # rows, bytes, drop counters
+```
+
+`--url` / `--uplink` is the cloud's base URL (`/v1/events` is added) or the full endpoint. If the environment variable
+`TWINSPOTTER_UPLINK_TOKEN` is set, every request carries `Authorization: Bearer <token>` (the token is never logged).
+Other options: `--batch` (events per request, default 200), `--backoff-max` (default 300 s), `--http-timeout`
+(default 15 s), `--max-events` and `--max-mb` (spool cap, default 20,000 events or 8 MB of event JSON),
+`--flush-timeout` on `run` (how long to keep trying at the end, default 30 s; the rest stays in the spool).
+
+How it works (`twinspotter_edge/uplink.py`, standard library only, so scapy stays the one runtime dependency):
+
+- **Spool.** A SQLite file (WAL journal, `synchronous=FULL`): each event is committed to disk as the engine emits it,
+  before any send. SQLite rather than an append-only file because the spool deletes from the middle of the queue
+  (cap drops by priority, a rejected event) and keeps counters across restarts, atomically and with crash recovery.
+  An event already waiting (same `event_id`) is not added twice. The spool survives a process restart (tested);
+  SQLite's journal is built to survive power loss, which was not tested here.
+- **Delivery.** Oldest first, in batches, to `POST /v1/events`. An event leaves the spool only after a 200 reply that
+  accounts for it (`accepted`, `duplicates`, `conflicts` or `rejected`). Engine event IDs are deterministic and the
+  cloud is idempotent on `event_id`, so when a reply is lost after the cloud stored the batch, the resend is counted
+  as duplicates, never twice.
+- **Retries.** Network errors, timeouts, 408, 429 and 5xx keep the events and retry with exponential backoff
+  (1 s doubling, equal jitter, capped at `--backoff-max`); `Retry-After` is honoured up to the cap. A 200 reply that
+  is not the cloud's JSON (a captive portal page, for example) is not an acknowledgement.
+- **Rejections.** Events the cloud rejects against the contract (`rejected` in the reply) are dropped with a log line
+  naming the event and the errors; they would be refused again. A whole batch refused with 413 or 422 is halved until
+  the bad event is alone, then that event is dropped the same way. Any other 4xx (401, 403, 404, 400) is treated as a
+  configuration problem (token, URL, a read-only cloud): the events stay and are retried, so a misconfiguration never
+  empties the spool. A `conflict` (same ID, different body: rerunning the same capture gives heartbeats with new CPU
+  and memory figures) is logged and the cloud keeps its first copy.
+- **Cap.** Over `--max-events` or `--max-mb`, the spool drops, oldest first within each tier: heartbeats; readiness
+  reports superseded by a newer one for the same home; info incidents; notices; remaining readiness reports; alarms
+  last, only when nothing else is left. Drops are logged and counted per kind (`--status`). With hourly heartbeats the
+  default cap holds over two years of heartbeats before anything is dropped.
+- **Shutdown.** At the end of `run`, or on SIGINT/SIGTERM with `--follow`, the sender stops its backoff wait and tries
+  once more to empty the spool; whatever is left stays on disk for the next start.
+- `run_home(..., on_event=callback)` hands each event to the spool as it is emitted; the engine's output is the same
+  with or without it.
+
+Limits: no TLS client certificates and no authentication beyond the optional bearer token (use `https://` in a
+deployment; a token over plain HTTP to a non-local host logs a warning); one sender per spool (a second sender only
+causes duplicates, which the cloud absorbs); not tested on gateway hardware or a real WAN outage: the tests simulate
+the outage with a local stand-in for the cloud (connection refused, dropped connections, 5xx, 429, a lost reply) and,
+when the cloud package is installed, with the real ingest app in-process. The second half of Nokia's "WAN
+disconnection freeze" item (changing access rules during an outage) is not addressed.
+
+### Uplink measurements (laptop measurements)
+
+Laptop measurements, not gateway numbers: Apple M1 Max, macOS 27.2, Python 3.13.15, SQLite 3.53.1, internal SSD.
+`python edge/scripts/measure_uplink.py` (20,000 events per run, two runs; ranges cover both). Event bodies are the
+engine's demo output (`bench/results/demo_events.jsonl`, 20 simulated homes) with fresh IDs. The drain goes to a
+minimal local server that acknowledges everything, so it measures the edge side, not the cloud. macOS `fsync` does
+not flush the drive's cache; on gateway flash, one-event-per-transaction appends will be slower.
+
+| Event mix | JSON per 1,000 events | Spool on disk per 1,000 events | Append, one transaction per event | Append, 200 per transaction | Drain, batches of 200 |
+|---|---|---|---|---|---|
+| Demo mix (alarms, readiness reports, heartbeats) | 1.20 MB | 1.75 MB | 8,200 to 8,300 events/s | 36,700 to 37,600 events/s | 24,500 to 27,900 events/s |
+| Heartbeats only | 0.25 MB | 0.43 MB | 10,000 to 10,100 events/s | 76,000 to 80,700 events/s | 27,100 to 40,300 events/s |
+| Alarms only | 1.47 MB | 2.15 MB | 7,400 to 8,300 events/s | 36,700 to 37,100 events/s | 32,300 to 34,300 events/s |
+
+A gateway emits one heartbeat an hour plus its incidents and readiness reports, so the spool is never the bottleneck.
+At the default cap (8 MB of event JSON) the spool file stays near 12 MB for the demo mix. SQLite keeps freed pages
+for reuse, so the file does not shrink after a drain; it does not grow past the cap either.
+
 ## Run the benchmark
 
 ```sh
@@ -107,3 +188,4 @@ All detection and false-alarm numbers are simulation results; resource numbers a
 | `readiness.py` | association-request parsing, device verdicts, home score, migration plan |
 | `events.py` | contract event builders and validator |
 | `engine.py`, `params.py`, `cli.py` | orchestration, parameters, command line |
+| `uplink.py` | store-and-forward uplink to the fleet cloud: durable spool, batch sender, backoff (WAN side only) |
