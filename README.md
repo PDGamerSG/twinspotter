@@ -11,17 +11,21 @@ TwinSpotter uses a home's own mesh nodes as mutual witnesses to detect evil twin
 | `edge/` | Detection engine for the gateway and mesh nodes (Witness and Ready), with a store-and-forward uplink that holds events on the gateway while the link to the cloud is down |
 | `sim/` | Home and attack simulator that writes capture files; it never transmits |
 | `bench/` | Benchmark runner and results |
-| `cloud/` | Fleet service: event ingest, campaigns, readiness ranking, explanations, MCP tools |
-| `dashboard/` | Operator dashboard |
+| `cloud/` | Fleet service: event ingest, campaigns, readiness ranking, explanations, operator triage with a per-home allowlist, six read-only MCP tools (stdio and HTTP) |
+| `dashboard/` | Landing page and operator dashboard (fleet, home, campaigns, triage) |
 | `contracts/` | Event contract samples shared by edge and cloud |
 
 Each part has its own README with install and run commands.
 
 ## Live demo
 
-https://twinspotter.pallabdas.me shows the fleet dashboard on simulated data. It is read-only. It replays a simulated week of 134 homes in 8 buildings and keeps adding simulated events, so a campaign unfolds while you watch. The benchmark report it cites is served at https://twinspotter.pallabdas.me/benchmark-summary.txt.
+https://twinspotter.pallabdas.me is a landing page; the fleet dashboard is at https://twinspotter.pallabdas.me/fleet. Everything it shows is simulated and it is read-only.
 
-The live service replays a simulated week of 134 homes in 8 buildings (`bench/results/showcase_events.jsonl`, made by the edge engine on simulator captures; see `bench/results/showcase.md`). On each start it loads the week as history ending at the current time, then keeps replaying it with current timestamps, starting with a campaign that reaches four homes of one building within an hour. None of it is real traffic. The same read-only MCP tools that operator agents use are served at https://twinspotter.pallabdas.me/mcp (see `cloud/README.md`).
+It replays a simulated week of 134 homes in 8 buildings: 7,684 events produced by the edge engine with the frozen parameters on simulator captures (seeds 6000-6133; see `bench/results/showcase.md`). On each start it loads the week as history ending at the current time, then keeps replaying it with current timestamps, starting with a campaign that reaches four homes of one building within an hour, so a campaign unfolds while you watch. None of it is real traffic.
+
+- Triage works on the demo, but each visitor's actions stay in their own browser session (see `cloud/README.md`).
+- The six read-only MCP tools are served at https://twinspotter.pallabdas.me/mcp (rate-limited), so an operator's agent can query the fleet remotely.
+- The full benchmark report is served at https://twinspotter.pallabdas.me/benchmark-summary.txt.
 
 ## Results so far
 
@@ -66,4 +70,10 @@ Then open http://127.0.0.1:8787.
 
 ## Status
 
-Proof of concept. Next steps: capture on real OpenWrt hardware, a trial in a real building, and SAE-PK for networks that share one password.
+Proof of concept, built and tested in software on simulated data:
+
+- Detection, notices and alarms, readiness and the migration plan on the edge; campaigns, explanations and MCP tools in the cloud.
+- Operator triage: mark a notice "known neighbour", acknowledge or resolve an alarm. `GET /v1/homes/{id}/allowlist` serves `known_neighbours` in the shape the edge home configuration reads, which is what a controller would push back to the gateway; the push itself is simulated.
+- Store-and-forward uplink on the gateway: events wait in an on-disk spool while the WAN is down and are delivered when it returns, each stored once by `event_id`. Tested with simulated outages on a laptop, not on gateway hardware or through a real outage.
+
+Next steps: capture on real OpenWrt hardware, a trial in a real building, and SAE-PK for networks that share one password.
