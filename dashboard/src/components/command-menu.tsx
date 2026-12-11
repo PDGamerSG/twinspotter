@@ -29,6 +29,7 @@ import {
   MIN_QUERY,
   currentPlatform,
   debouncedSearch,
+  describeSearchError,
   filterPages,
   groupResults,
   isApplePlatform,
@@ -39,6 +40,7 @@ import {
   shortcutLabel,
   type PageLink,
   type SearchKind,
+  type SearchError,
   type SearchResponse,
   type SearchResult,
 } from "@/lib/search"
@@ -59,31 +61,41 @@ const MONO: ReadonlySet<SearchKind> = new Set(["home", "building", "campaign", "
 interface SearchState {
   results: SearchResult[]
   loading: boolean
-  error: string | null
+  error: SearchError | null
 }
 
-/** Debounced, abortable `GET /v1/search` for the current query ("" means do not search). */
+/** Debounced, abortable `GET /v1/search` for the current query ("" means do not search). Over the API's per-client
+ * limit (429) it waits for Retry-After and then searches again for the same query. */
 function useFleetSearch(q: string): SearchState {
   const [searcher] = React.useState(() =>
     debouncedSearch((query: string, signal: AbortSignal) => getJSON<SearchResponse>(searchPath(query), signal))
   )
-  const [state, setState] = React.useState<{ q: string; results: SearchResult[]; error: string | null }>({
+  const [state, setState] = React.useState<{ q: string; results: SearchResult[]; error: SearchError | null }>({
     q: "",
     results: [],
     error: null,
   })
+  const [retry, setRetry] = React.useState(0)
   React.useEffect(() => {
     if (!q) {
       searcher.cancel()
       return
     }
+    let again: ReturnType<typeof setTimeout> | undefined
     searcher.run(
       q,
       (r) => setState({ q, results: r.results, error: null }),
-      (e) => setState({ q, results: [], error: e instanceof Error ? e.message : String(e) })
+      (e) => {
+        const error = describeSearchError(e)
+        setState({ q, results: [], error })
+        if (error.retryAfter !== null) again = setTimeout(() => setRetry((n) => n + 1), error.retryAfter * 1000)
+      }
     )
-    return () => searcher.cancel()
-  }, [q, searcher])
+    return () => {
+      searcher.cancel()
+      if (again !== undefined) clearTimeout(again)
+    }
+  }, [q, searcher, retry])
   const settled = state.q === q
   return { results: q ? state.results : [], loading: !!q && !settled, error: settled ? state.error : null }
 }
@@ -108,13 +120,13 @@ function SearchPanel({ pages, onGo }: { pages: readonly PageLink[]; onGo: (href:
   const groups = groupResults(results)
 
   let empty = "No page matches."
-  if (q) empty = loading ? "Searching the fleet…" : error ? `Search is unavailable: ${error}` : `Nothing matches “${q}”.`
+  if (q) empty = loading ? "Searching the fleet…" : error ? error.message : `Nothing matches “${q}”.`
   let status = `Type ${MIN_QUERY} or more characters to search the fleet.`
   if (q) {
     status = loading
       ? "Searching…"
       : error
-        ? "Search is unavailable."
+        ? error.status
         : `${results.length} ${results.length === 1 ? "match" : "matches"} in the simulated fleet.`
   }
 

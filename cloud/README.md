@@ -308,6 +308,31 @@ assistant or translation, which only read the event data.
 | `TWINSPOTTER_REPLAY_HEALTH_ISSUES` | on | `0`: no scripted witness-health issues in the replayed heartbeats |
 | `TWINSPOTTER_MCP_HTTP` | on | `0`: do not serve the MCP tools at `/mcp` |
 | `TWINSPOTTER_MCP_PER_MINUTE` | `60` | MCP requests per client address per minute (429 above) |
+| `TWINSPOTTER_SEARCH_PER_MINUTE` | `240` | `GET /v1/search` per client address per minute (429 above; see "Limits on public reads") |
+| `TWINSPOTTER_BUILDINGS_PER_MINUTE` | `120` | `GET /v1/buildings` and `GET /v1/buildings/{id}` together, per client address per minute |
+| `TWINSPOTTER_WEEKLY_REPORT_PER_MINUTE` | `30` | `GET /v1/reports/weekly` per client address per minute |
+| `TWINSPOTTER_BUNDLE_READ_PER_MINUTE` | `60` | Evidence bundle, manifest and contents reads together, per client address per minute |
+| `TWINSPOTTER_METRICS_PER_MINUTE` | `60` | `GET /metrics` scrapes per client address per minute |
+
+### Limits on public reads
+
+Search, the buildings view, the weekly report, the evidence bundle reads and `/metrics` each
+read the whole store on every request, so each has its own one-minute window per client
+address (`read_limits.py`, the same limiter as triage and the household routes; behind Render
+the client is the last `X-Forwarded-For` entry). Above it the answer is 429 with `Retry-After`
+and `{"detail": "at most N … per minute per client; retry in S s"}`. A 404 counts too, so
+probing ids does not get around it.
+
+The defaults are sized from what the dashboard sends, at least four times over, with room for
+several tabs or people behind one address:
+
+| Endpoints | Default | What the dashboard sends |
+|---|---|---|
+| `GET /v1/search` | 240 | The command menu sends one query per pause in typing (150 ms debounce); a person typing steadily for a minute sends well under 120. On a 429 the menu says how long to wait instead of showing an error. |
+| `GET /v1/buildings`, `GET /v1/buildings/{id}` (one window) | 120 | One of the two is open at a time and polls every 12 s (5 a minute), plus one request per building opened. The playback scrubber sends nothing. |
+| `GET /v1/reports/weekly` | 30 | Only the "Download weekly report" button; never polled. |
+| `GET /v1/incidents/{id}/bundle`, `/bundle/manifest`, `/bundle/contents` (one window) | 60 | One request per download or per printable report opened; never polled. Verify uploads keep their own limit (`TWINSPOTTER_BUNDLE_PER_MINUTE`, 20). |
+| `GET /metrics` | 60 | Not used by the dashboard. Prometheus scrapes every 15 to 60 s (1 to 4 a minute). |
 
 ## Live replay (simulated data)
 
@@ -1255,6 +1280,34 @@ Short plan-action labels (all **new**; returned by the MCP tool `home_migration_
 | `require_pmf` | Require PMF | PMF ज़रूरी करें | PMF-ஐ கட்டாயமாக்கவும் |
 | `set_wpa3_only` | Set WPA3-only | सिर्फ़ WPA3 करें | WPA3 மட்டும் என அமைக்கவும் |
 | `enable_transition_disable` | Turn on Transition Disable | ट्रांज़िशन डिसेबल चालू करें | டிரான்சிஷன் டிசேபிளை இயக்கவும் |
+
+## Explanation panel headings (for native-speaker review)
+
+Source: `dashboard/src/lib/explain-labels.ts` (`EXPLAIN_LABELS`); the table below is generated from
+that file. These are the fixed section headings and badge labels of the plain-language explanation
+panel on the dashboard's home page. When the explanation is in Hindi or Tamil (the template
+languages) the panel shows them in the same language; any machine-translated language keeps the
+English headings and its "Machine translated" label. The rest of the dashboard stays in English.
+
+**Native-speaker check.** Every Hindi and Tamil string below is **new** and was written without
+any native-speaker review. Until it is checked the English strings are the reference.
+
+| Key | English | Hindi | Tamil |
+|---|---|---|---|
+| `what_happened` | What happened | क्या हुआ | என்ன நடந்தது |
+| `what_it_means` | What it means | इसका क्या मतलब है | இதன் பொருள் |
+| `what_to_do` | What to do | क्या करें | என்ன செய்ய வேண்டும் |
+| `urgency` | How urgent | कितना ज़रूरी | எவ்வளவு அவசரம் |
+| `evidence` | Evidence | सबूत | ஆதாரம் |
+| `check_notes` | About these checks | इन जाँचों के बारे में | இந்தச் சரிபார்ப்புகள் பற்றி |
+| `fields_used` | Fields used: | इस्तेमाल किए गए फ़ील्ड: | பயன்படுத்திய புலங்கள்: |
+| `kind.alarm` | Alarm | अलार्म | அபாய எச்சரிக்கை |
+| `kind.warning` | Warning | चेतावनी | எச்சரிக்கை |
+| `kind.notice` | To confirm | पुष्टि करें | உறுதிசெய்யவும் |
+| `kind.info` | Info | जानकारी | தகவல் |
+| `severity.critical` | Critical | गंभीर | தீவிரம் |
+| `severity.warning` | Warning | चेतावनी | எச்சரிக்கை |
+| `severity.info` | Info | जानकारी | தகவல் |
 
 ## Household confirmation strings (for native-speaker review)
 

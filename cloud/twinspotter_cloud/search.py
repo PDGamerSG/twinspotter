@@ -31,11 +31,12 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
 from .contract import INCIDENT_TYPES, format_utc, parse_utc
 from .explain import CHECK_NAMES
 from .queries import DEFAULT_WINDOW_HOURS, Queries
+from .read_limits import per_client_limit
 from .store import Store
 
 MIN_QUERY = 2
@@ -253,9 +254,11 @@ def _epoch(ts: str) -> float:
 
 
 def build_router(store: Store) -> APIRouter:
+    """`GET /v1/search`, limited per client (TWINSPOTTER_SEARCH_PER_MINUTE, default 240; see `read_limits.py`)."""
     router = APIRouter()
+    limit = Depends(per_client_limit("SEARCH", "searches"))
 
-    @router.get("/v1/search")
+    @router.get("/v1/search", dependencies=[limit])
     def fleet_search(q: str = "", limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT)):
         """Search home, building, campaign and event ids, access point BSSIDs (with or without separators), network
         names and evidence check names. Ranked exact, prefix, then anywhere; ties by recency. Each result has

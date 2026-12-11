@@ -31,13 +31,14 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 
 from . import delivery, health
 from .contract import INCIDENT_TYPES, format_utc, parse_utc
 from .household import ANSWERS, GlobalPrompts, describe
 from .queries import OPEN_HOURS, Queries, incident_kind
+from .read_limits import per_client_limit
 from .store import Store
 
 HOUR = 3600.0
@@ -428,9 +429,13 @@ def _check_now(now: str | None) -> None:
 
 
 def build_router(store: Store, queries_for: Callable[[Request], Queries], replay: Any | None = None) -> APIRouter:
+    """Buildings and the weekly report, limited per client (see `read_limits.py`): the list and one building share
+    TWINSPOTTER_BUILDINGS_PER_MINUTE (default 120), the report has TWINSPOTTER_WEEKLY_REPORT_PER_MINUTE (default 30)."""
     router = APIRouter()
+    view_limit = Depends(per_client_limit("BUILDINGS", "building views"))
+    report_limit = Depends(per_client_limit("WEEKLY_REPORT", "weekly reports"))
 
-    @router.get("/v1/buildings")
+    @router.get("/v1/buildings", dependencies=[view_limit])
     def buildings(request: Request, now: str | None = None):
         """One row per building: homes, homes by status (as on the fleet page), alarms and notices raised in the
         last 24 h and 7 days, active campaigns touching it, homes by deployment tier (installed and online) and by
@@ -444,7 +449,7 @@ def build_router(store: Store, queries_for: Callable[[Request], Queries], replay
             "buildings": [v.overview(b) for b in v.building_ids()],
         }
 
-    @router.get("/v1/buildings/{building_id}")
+    @router.get("/v1/buildings/{building_id}", dependencies=[view_limit])
     def building(request: Request, building_id: str, now: str | None = None):
         """One building: its row as in `/v1/buildings`, the roster of its homes ordered by home id (status, tier,
         witnesses online of installed, last event, open alarms and notices) and `sightings`: for each campaign that
@@ -464,7 +469,7 @@ def build_router(store: Store, queries_for: Callable[[Request], Queries], replay
             "sightings": v.sightings(building_id),
         }
 
-    @router.get("/v1/reports/weekly")
+    @router.get("/v1/reports/weekly", dependencies=[report_limit])
     def weekly(
         request: Request,
         building_id: str | None = None,

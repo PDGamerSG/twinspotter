@@ -9,19 +9,19 @@ import type { HomeStatus, IncidentKind, Severity, Verdict } from "@/lib/api"
 import { KIND_LABEL, STATUS_LABEL, VERDICT_LABEL, kindVariant, severityVariant, verdictVariant } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
-export function StatusBadge({ status, className }: { status: Severity | HomeStatus; className?: string }) {
+export function StatusBadge({ status, className, label }: { status: Severity | HomeStatus; className?: string; label?: string }) {
   return (
     <Badge variant={severityVariant(status)} className={className}>
-      {STATUS_LABEL[status]}
+      {label ?? STATUS_LABEL[status]}
     </Badge>
   )
 }
 
 /** Alarm, warning or "To confirm" (a notice). A notice is a question, not an attack, so it never uses the alarm colour. */
-export function KindBadge({ kind, className }: { kind: IncidentKind; className?: string }) {
+export function KindBadge({ kind, className, label }: { kind: IncidentKind; className?: string; label?: string }) {
   return (
     <Badge variant={kindVariant(kind)} className={className}>
-      {KIND_LABEL[kind]}
+      {label ?? KIND_LABEL[kind]}
     </Badge>
   )
 }
