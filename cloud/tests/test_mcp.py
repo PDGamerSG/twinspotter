@@ -25,6 +25,7 @@ TOOLS = {
     "fleet_migration_whatif",
     "home_usp_plan",
     "household_answers",
+    "search_fleet",
 }
 
 

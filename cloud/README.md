@@ -551,6 +551,7 @@ Client configuration (any MCP host that launches stdio servers):
 | `home_usp_plan` | `home_id`, `target` (`plan` or a what-if target) | The dry-run USP operations of `GET /v1/homes/{id}/plan/usp` |
 | `fleet_health` | `home_id` (optional), `limit` | Witness health and coverage posture of `GET /v1/fleet/health`, or one home's health (without the series) |
 | `household_answers` | `home_id` (optional) | Household confirmation state of notices put to a household, the counts and the operator queue (see "Household confirmation"); never the links |
+| `search_fleet` | `query`, `limit` | The ranked results of `GET /v1/search` (see "Fleet search"): homes, buildings, campaigns, events, access point BSSIDs, network names and evidence checks matching a piece of their id or name |
 
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
 The tools read triage state and allowlists but cannot write them: there is no triage tool,
@@ -1010,6 +1011,37 @@ fixed label sets; values equal to the database for a seeded fixture of three hom
 notice, triage, household answers and one late delivery; the histogram buckets; an empty store; the
 showcase replay; no identifier or MAC-like string in any label).
 
+## Fleet search (command menu)
+
+`GET /v1/search?q=<text>&limit=<n>` (default 20, at most 50) backs the dashboard's command menu
+(Cmd+K or Ctrl+K) and the read-only MCP tool `search_fleet`. Code in `search.py`, mounted with
+one line in `api.py`.
+
+| Kind | Matched against | `href` |
+|---|---|---|
+| `home` | home id | `/homes/{id}` |
+| `building` | building id | `/buildings/{id}` |
+| `campaign` | campaign id or attacker fingerprint (campaigns of the default 24 h window, as on the Campaigns page) | `/campaigns#{id}` |
+| `event` | event id, any type | `/homes/{home}?event={id}` |
+| `bssid` | `subject_bssid` of twin and downgrade events | the newest incident with it |
+| `ssid` | network name of twin and downgrade events | the newest incident with it |
+| `check` | evidence check name, for example `rsn_downgrade` | the newest incident with it |
+
+- **Matching** is case-insensitive. A query made only of hex digits and `:`, `-` or `.` is also
+  compared with BSSIDs without separators, so `A4-91-B1`, `a491b1` and `a4:91:b1:22:33:44` all
+  find `a4:91:b1:22:33:44`.
+- **Ranking**: exact match of the whole id, then prefix, then anywhere; ties go to the most
+  recently seen. Each result carries `match` (`exact`, `prefix`, `substring`) and `last_seen`.
+- **Input**: trimmed; under 2 characters returns an empty list; cut to 64 characters. SQL is
+  parameterised and `%`, `_` and `\` in the query match only themselves.
+- **Privacy**: client and device identifiers are not searched and never returned. The fleet
+  receives them only as 6-character pseudonyms (`client_id`, `devices[].device_id`, see "Privacy
+  controls"), and search leaves even those out. Witness ids and evidence text are not searched.
+  Access point BSSIDs and network names are, because the dashboard already shows them.
+- **Limits**: matching scans the events table (fine for the simulated week of the demo, about
+  7,700 events); a large fleet would want an index or a full-text table. Network names are
+  compared with SQLite's ASCII-only case folding.
+
 ## Tests
 
 ```bash
@@ -1029,8 +1061,9 @@ and caps, the per-client write limit, triage in the MCP tools), the live replay 
 contract check on replayed events, retention and the row cap, the health flag), the
 event feed, the migration what-if (six device profiles against every target, the visibility rule in WPA2
 homes, fleet totals equal to the sum of home results), the dry-run USP plan (parameter mapping, manual actions,
-the USP message shape, every path checked against the TR-181 list), the what-if MCP tools, the operator assistant
-and machine translation.
+the USP message shape, every path checked against the TR-181 list), the what-if MCP tools, the operator assistant,
+machine translation and fleet search (ranking, BSSID forms, LIKE escaping, limits, short queries,
+no client or device identifiers in results).
 
 No test calls a real API. The assistant tests inject a fake Claude client (single tool,
 several tools in one turn and across turns, tool errors, the turn cap, request shape,

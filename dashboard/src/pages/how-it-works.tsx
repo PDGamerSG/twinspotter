@@ -59,7 +59,7 @@ const PARTS = [
   },
   {
     name: "What reads from it",
-    body: "The operator dashboard; an MCP server with 11 read-only tools; signed webhooks and exports in OCSF, CEF and syslog for a security team; and an operator controller, which can supply TR-181 snapshots and is offered a TR-369 USP migration plan as a dry run that is never sent.",
+    body: "The operator dashboard; an MCP server with 12 read-only tools; signed webhooks and exports in OCSF, CEF and syslog for a security team; and an operator controller, which can supply TR-181 snapshots and is offered a TR-369 USP migration plan as a dry run that is never sent.",
   },
 ]
 

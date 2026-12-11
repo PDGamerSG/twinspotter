@@ -115,13 +115,13 @@ function Arrowhead({ id }: { id: string }) {
 }
 
 const DESCRIPTION =
-  "In each home, the gateway and its mesh nodes run the edge engine. They only listen and never transmit. Their events go to a store-and-forward spool on the gateway, which sends them to the Fleet cloud API (FastAPI and SQLite) when the link is up. The API feeds the operator dashboard, an MCP server with 11 read-only tools, and webhooks and exports in OCSF, CEF and syslog. An operator controller can supply TR-181 snapshots to the edge, and receives a TR-369 USP migration plan from the API as a dry run that is never sent."
+  "In each home, the gateway and its mesh nodes run the edge engine. They only listen and never transmit. Their events go to a store-and-forward spool on the gateway, which sends them to the Fleet cloud API (FastAPI and SQLite) when the link is up. The API feeds the operator dashboard, an MCP server with 12 read-only tools, and webhooks and exports in OCSF, CEF and syslog. An operator controller can supply TR-181 snapshots to the edge, and receives a TR-369 USP migration plan from the API as a dry run that is never sent."
 
 function Wide({ id }: { id: string }) {
   const marker = `${id}-arrow`
   const outputs = [
     { y: 40, title: "Operator dashboard", lines: ["Fleet, homes, campaigns,", "health, privacy"] },
-    { y: 150, title: "MCP server", lines: ["11 read-only tools", "for assistants and scripts"] },
+    { y: 150, title: "MCP server", lines: ["12 read-only tools", "for assistants and scripts"] },
     { y: 260, title: "Webhooks and exports", lines: ["Signed webhooks", "OCSF, CEF, syslog"] },
   ]
   return (
