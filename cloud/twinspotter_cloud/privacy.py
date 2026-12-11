@@ -185,6 +185,7 @@ LIMITS = [
 
 def _nested(annotation: Any) -> tuple[type[BaseModel] | None, bool]:
     """The pydantic model inside an annotation (`Model`, `list[Model]`), and whether it is a list."""
+    annotation = _bare(annotation)
     origin = typing.get_origin(annotation)
     if origin in (list, tuple):
         inner, _ = _nested(typing.get_args(annotation)[0])
@@ -200,7 +201,15 @@ def _nested(annotation: Any) -> tuple[type[BaseModel] | None, bool]:
     return None, False
 
 
+def _bare(annotation: Any) -> Any:
+    """The annotation without `Annotated[...]` metadata."""
+    while typing.get_origin(annotation) is typing.Annotated:
+        annotation = typing.get_args(annotation)[0]
+    return annotation
+
+
 def _type_label(annotation: Any) -> str:
+    annotation = _bare(annotation)
     origin = typing.get_origin(annotation)
     if origin is typing.Literal:
         return "enum"

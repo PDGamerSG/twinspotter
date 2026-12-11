@@ -68,6 +68,8 @@ def test_manifest_endpoint_lists_fields_tables_and_what_is_never_sent(store):
     assert dev["category"] == "device_pseudonym" and dev["leaves_home_as"] == "hashed"
     assert dev["personal_data"] == "pseudonymous"
     assert fields["home_id"]["category"] == "home_identifier"
+    assert fields["building_id"]["type"] == "string or null"
+    assert fields["devices[].caps.sae"]["type"] == "boolean"
     inc = {f["field"]: f for f in by_type["twin_detected"]["fields"]}
     assert inc["subject_bssid"]["leaves_home_as"] == "clear"
     assert by_type["heartbeat"]["retention"]["days"] == 7
