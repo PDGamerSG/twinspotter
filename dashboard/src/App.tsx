@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from "react-router"
 
 import { AppShell } from "@/components/app-shell"
 import { CampaignsPage } from "@/pages/campaigns"
+import { ExplorerPage } from "@/pages/explorer"
 import { FleetPage } from "@/pages/fleet"
 import { HomeIndex, HomePage } from "@/pages/home"
 import { LandingPage } from "@/pages/landing"
@@ -15,6 +16,7 @@ export function App() {
         <Route path="homes" element={<HomeIndex />} />
         <Route path="homes/:homeId" element={<HomePage />} />
         <Route path="campaigns" element={<CampaignsPage />} />
+        <Route path="explorer" element={<ExplorerPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/fleet" replace />} />
     </Routes>
