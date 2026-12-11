@@ -100,7 +100,7 @@ function Story() {
               )
             })}
           </ol>
-          <p className="mt-3 px-3 text-[12px] text-muted-foreground">Illustration, not to scale.</p>
+          <p className="mt-3 px-3 text-[12px] text-muted-foreground">Illustration, not to scale. <Link to="/explorer" className="font-medium text-foreground underline underline-offset-2">Place a twin yourself in the blind-spot explorer</Link>.</p>
         </div>
       </div>
     </section>
