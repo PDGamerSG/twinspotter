@@ -511,7 +511,7 @@ export function HealthPage() {
           label="Witnesses online"
           value={d.witnesses.online}
           of={d.witnesses.installed}
-          hint="Gateways and mesh nodes running the witness, of those installed"
+          hint={`Gateways and mesh nodes running the witness, of those installed. A stale home's witnesses are not counted as online${d.homes.stale ? ` (${d.homes.stale} stale now)` : ""}, so this can be below the Fleet page's figure.`}
         />
         <Tile
           label="Over budget"
