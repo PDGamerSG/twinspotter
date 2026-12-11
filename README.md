@@ -11,7 +11,7 @@ TwinSpotter uses a home's own mesh nodes as mutual witnesses to detect evil twin
 | `edge/` | Detection engine for the gateway and mesh nodes (Witness and Ready), with a store-and-forward uplink that holds events on the gateway while the link to the cloud is down, and a reader that runs Ready and notices from the TR-181 data model an ISP controller already collects over TR-369 (tested on hand-made snapshots only) |
 | `sim/` | Home and attack simulator that writes capture files; it never transmits |
 | `bench/` | Benchmark runner and results |
-| `cloud/` | Fleet service: event ingest, campaigns, readiness ranking, explanations, operator triage with a per-home allowlist, household confirmation of notices, migration what-if and dry-run USP plans, incident export (OCSF, CEF, syslog) and signed webhooks, witness health, privacy controls (data manifest, retention, per-home export and erase), eleven read-only MCP tools (stdio and HTTP) |
+| `cloud/` | Fleet service: event ingest, campaigns, readiness ranking, explanations, operator triage with a per-home allowlist, household confirmation of notices, migration what-if and dry-run USP plans, incident export (OCSF, CEF, syslog) and signed webhooks, witness health, privacy controls (data manifest, retention, per-home export and erase), twelve read-only MCP tools (stdio and HTTP) |
 | `dashboard/` | Landing page and operator dashboard (fleet, home, campaigns, triage, blind-spot explorer, integrations, witness health, privacy) and the household confirmation page |
 | `contracts/` | Event contract samples shared by edge and cloud |
 
@@ -24,7 +24,7 @@ https://twinspotter.pallabdas.me is a landing page; the fleet dashboard is at ht
 It replays a simulated week of 134 homes in 8 buildings: 7,684 events produced by the edge engine with the frozen parameters on simulator captures (seeds 6000-6133; see `bench/results/showcase.md`). On each start it loads the week as history ending at the current time, then keeps replaying it with current timestamps, starting with a campaign that reaches four homes of one building within an hour, so a campaign unfolds while you watch. None of it is real traffic.
 
 - Triage works on the demo, but each visitor's actions stay in their own browser session (see `cloud/README.md`).
-- The eleven read-only MCP tools are served at https://twinspotter.pallabdas.me/mcp (rate-limited), so an operator's agent can query the fleet remotely.
+- The twelve read-only MCP tools are served at https://twinspotter.pallabdas.me/mcp (rate-limited), so an operator's agent can query the fleet remotely.
 - The full benchmark report is served at https://twinspotter.pallabdas.me/benchmark-summary.txt.
 
 ## Results so far

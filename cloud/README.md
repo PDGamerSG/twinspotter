@@ -269,6 +269,7 @@ characters and the Tamil one 201.
 | `GET /v1/health` | Liveness, event count and `replay` (true when the service replays simulated events, see below). |
 | `GET /v1/replay` | `{replay: false}`, or the replay's state: `source` (`simulation`), file, speed, period, loop number, start time, events replayed and rejected. |
 | `POST /mcp` | The read-only MCP tools over streamable HTTP (see "Remote MCP"). |
+| `GET /metrics` | Prometheus text format, computed from the store per scrape (see "Prometheus metrics"). |
 
 `TWINSPOTTER_READ_ONLY=1` switches off `POST /v1/events` (403) for a public demo and makes
 triage writes session-scoped (see "Writes on the public demo"). It does not switch off the
@@ -550,6 +551,7 @@ Client configuration (any MCP host that launches stdio servers):
 | `home_usp_plan` | `home_id`, `target` (`plan` or a what-if target) | The dry-run USP operations of `GET /v1/homes/{id}/plan/usp` |
 | `fleet_health` | `home_id` (optional), `limit` | Witness health and coverage posture of `GET /v1/fleet/health`, or one home's health (without the series) |
 | `household_answers` | `home_id` (optional) | Household confirmation state of notices put to a household, the counts and the operator queue (see "Household confirmation"); never the links |
+| `search_fleet` | `query`, `limit` | The ranked results of `GET /v1/search` (see "Fleet search"): homes, buildings, campaigns, events, access point BSSIDs, network names and evidence checks matching a piece of their id or name |
 
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
 The tools read triage state and allowlists but cannot write them: there is no triage tool,
@@ -983,6 +985,134 @@ passes the hash but fails the signature, uploads that are not bundles and too ma
 endpoint with a good and a tampered upload, the 2 MB cap, bad requests and a read-only
 deployment).
 
+## Buildings and the weekly report
+
+`buildings.py`, one `include_router` line in `api.py`. The contract carries a `building_id` and nothing
+about where a home sits inside a building, so these endpoints group by building and order by home id
+or by time, never by position.
+
+| Endpoint | Returns |
+|---|---|
+| `GET /v1/buildings` | One row per building: homes, homes by status (the fleet page's rule, triage included), alarms and notices raised in the 24 h and 7 days before the fleet clock, active campaigns touching it, homes per deployment tier (installed and online, as the health page computes them) and per witness-health status. Stand-alone homes are only counted (`homes_without_building`). |
+| `GET /v1/buildings/{building_id}` | The building's row, its roster ordered by home id (status, tier, witnesses online of installed, last event time, type and kind, last incident, open alarms and notices) and `sightings`: for each campaign touching the building (the same clustering as `/v1/fleet/campaigns`), its homes here in the order they first saw the transmitter, with `offset_s` from the first. 404 for an unknown building. |
+| `GET /v1/reports/weekly?building_id=&format=json\|csv` | The 7 days before the fleet clock, per building or for one: alarms, warnings and notices; alarms and notices per evidence check (an event counts once per distinct check); the triage state of those incidents (`open`, `acknowledged`, `resolved`, `known_neighbour`); household answers about them; homes whose witness health is worse at the end of the week than at its start; delivery lag (median, max, events over the threshold). `format=csv` is a download (`Content-Disposition: attachment`) with a header row, one row per building, and `alarm_check_<check>` / `notice_check_<check>` columns. |
+
+- **Simulated data is labelled.** On the replayed demo every answer has `simulated: true`,
+  `data_source: "simulation"` and a `note` saying so; the CSV's first column is `data_source`.
+- **Triage states as they are.** The report counts the states `triage.py` stores. There is no
+  separate "confirmed" or "dismissed" state: `acknowledged` means someone is on it, `resolved`
+  closes an incident, `known_neighbour` allowlists a notice's BSSID.
+- **Household answers** are the ones stored for every operator. On the read-only demo a visitor's
+  answers live in their browser session and are not in the report.
+- **Witness health over the week** compares each home as `/v1/fleet/health` judges it at the start
+  and at the end of the week. A home that was not reporting at the start is compared from healthy.
+
+The dashboard's `/buildings` page shows one card per building and `/buildings/:id` a roster of
+tiles (by home id, coloured by status) with a scrubber that lights the tiles in the order of
+sightings of a campaign. Both have a "Download weekly report (CSV)" button.
+
+Tests: `test_buildings.py` (two buildings and a stand-alone home: status, alarm and notice windows,
+tiers installed and online, triage changing the status counts, the roster and its last events, the
+order of sightings across buildings, 404s, the weekly report in JSON and CSV, triage and household
+answers in the report, witness health that got worse, delivery lag, and the simulation label).
+
+## Prometheus metrics (`GET /metrics`)
+
+`GET /metrics` serves the Prometheus text exposition format 0.0.4 (`text/plain; version=0.0.4;
+charset=utf-8`). Every value is read from the SQLite store when Prometheus scrapes, with the same
+definitions as the API (`Queries.homes`, `Queries.summary`, `health.fleet_health`), so a scrape and
+the dashboard agree. The format is written by hand in `twinspotter_cloud/metrics.py`; there is no
+new dependency. A scrape of the 134-home showcase takes about 0.1 s on a laptop.
+
+Labels come from fixed lists only (event types, severities, statuses, tiers, answers, results). No
+home id, building id, event id, fingerprint or BSSID is ever a label; a test checks this against
+every identifier in the showcase week.
+
+| Metric | Type | Labels | What it is |
+|---|---|---|---|
+| `twinspotter_build_info` | gauge | `version` | Always 1 |
+| `twinspotter_replay_enabled` | gauge | | 1 when the deployment replays simulated events (the public demo) |
+| `twinspotter_events` | gauge | `type`, `severity` | Events stored now. A gauge, not a counter: retention deletes old events |
+| `twinspotter_homes` | gauge | `status` | Homes by status (`ok`, `info`, `notice`, `warning`, `critical`) as on the fleet page |
+| `twinspotter_open_incidents` | gauge | `kind` | Open `alarm`, `warning` and `notice` incidents (last 24 h of the fleet clock, as `/v1/fleet/summary`) |
+| `twinspotter_campaigns_active` | gauge | `confirmed` | Active campaigns, confirmed (an alarm among them) or not |
+| `twinspotter_home_health` | gauge | `status` | Homes `healthy`, `degraded` or `stale` (witness health) |
+| `twinspotter_homes_degraded_reason` | gauge | `reason` | Degraded homes per reason |
+| `twinspotter_witnesses_online`, `twinspotter_witnesses_installed` | gauge | | Witnesses online now (stale homes left out) and installed |
+| `twinspotter_homes_witness_offline` | gauge | | Homes with a witness offline |
+| `twinspotter_homes_by_witness_tier` | gauge | `witness_tier` | Homes per deployment tier by installed witnesses |
+| `twinspotter_tier_reference_alarm_rate` | gauge | `witness_tier` | Simulation, not a fleet measurement: the benchmark's A4 alarm rate per tier |
+| `twinspotter_heartbeat_delivery_ratio` | gauge | | Heartbeats received over expected in the last 24 h |
+| `twinspotter_event_delivery_lag_seconds` | histogram | `le` | Delivery lag (`received_at - ts`) of the events stored now |
+| `twinspotter_events_delayed`, `twinspotter_delivery_delay_threshold_seconds` | gauge | | Events later than the threshold, and the threshold |
+| `twinspotter_triage_outcomes` | gauge | `outcome` | Incidents `acknowledged`, `resolved` or `known_neighbour` |
+| `twinspotter_household_answers` | gauge | `answer` | Household answers `yes_known`, `no_not_ours`, `not_sure` |
+| `twinspotter_webhook_deliveries_total` | counter | `result` | Webhook deliveries `delivered`, `failed` (after every retry) or `dropped` since the process started |
+| `twinspotter_webhook_deliveries_pending`, `twinspotter_webhook_destinations` | gauge | | Deliveries waiting, destinations configured |
+
+Limits: triage outcomes and household answers count the rows stored for every operator; on a
+read-only deployment visitors' actions are kept per browser session in memory and are not counted.
+The webhook counters are in memory and start at zero with the process. The lag histogram is a
+snapshot of the stored events, not a running count, so use it without `rate()`. On the public demo
+every value describes simulated data (`twinspotter_replay_enabled` is 1).
+
+Sample scrape configuration (`prometheus.yml`):
+
+```yaml
+scrape_configs:
+  - job_name: twinspotter-fleet
+    metrics_path: /metrics
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["localhost:8787"]
+```
+
+Two example queries:
+
+```promql
+# share of homes whose witness health is not healthy (alert above, say, 0.05)
+sum(twinspotter_home_health{status!="healthy"}) / sum(twinspotter_home_health)
+
+# 95th percentile delivery lag of the stored events, in seconds (no rate(): a snapshot histogram)
+histogram_quantile(0.95, twinspotter_event_delivery_lag_seconds_bucket)
+```
+
+Tests: `test_metrics.py` (a small parser of the text format; HELP and TYPE before every family;
+fixed label sets; values equal to the database for a seeded fixture of three homes with an alarm, a
+notice, triage, household answers and one late delivery; the histogram buckets; an empty store; the
+showcase replay; no identifier or MAC-like string in any label).
+
+## Fleet search (command menu)
+
+`GET /v1/search?q=<text>&limit=<n>` (default 20, at most 50) backs the dashboard's command menu
+(Cmd+K or Ctrl+K) and the read-only MCP tool `search_fleet`. Code in `search.py`, mounted with
+one line in `api.py`.
+
+| Kind | Matched against | `href` |
+|---|---|---|
+| `home` | home id | `/homes/{id}` |
+| `building` | building id | `/buildings/{id}` |
+| `campaign` | campaign id or attacker fingerprint (campaigns of the default 24 h window, as on the Campaigns page) | `/campaigns#{id}` |
+| `event` | event id, any type | `/homes/{home}?event={id}` |
+| `bssid` | `subject_bssid` of twin and downgrade events | the newest incident with it |
+| `ssid` | network name of twin and downgrade events | the newest incident with it |
+| `check` | evidence check name, for example `rsn_downgrade` | the newest incident with it |
+
+- **Matching** is case-insensitive. A query made only of hex digits and `:`, `-` or `.` is also
+  compared with BSSIDs without separators, so `A4-91-B1`, `a491b1` and `a4:91:b1:22:33:44` all
+  find `a4:91:b1:22:33:44`.
+- **Ranking**: exact match of the whole id, then prefix, then anywhere; ties go to the most
+  recently seen. Each result carries `match` (`exact`, `prefix`, `substring`) and `last_seen`.
+- **Input**: trimmed; under 2 characters returns an empty list; cut to 64 characters. SQL is
+  parameterised and `%`, `_` and `\` in the query match only themselves.
+- **Privacy**: client and device identifiers are not searched and never returned. The fleet
+  receives them only as 6-character pseudonyms (`client_id`, `devices[].device_id`, see "Privacy
+  controls"), and search leaves even those out. Witness ids and evidence text are not searched.
+  Access point BSSIDs and network names are, because the dashboard already shows them.
+- **Limits**: matching scans the events table (fine for the simulated week of the demo, about
+  7,700 events); a large fleet would want an index or a full-text table. Network names are
+  compared with SQLite's ASCII-only case folding.
+
 ## Tests
 
 ```bash
@@ -1002,8 +1132,9 @@ and caps, the per-client write limit, triage in the MCP tools), the live replay 
 contract check on replayed events, retention and the row cap, the health flag), the
 event feed, the migration what-if (six device profiles against every target, the visibility rule in WPA2
 homes, fleet totals equal to the sum of home results), the dry-run USP plan (parameter mapping, manual actions,
-the USP message shape, every path checked against the TR-181 list), the what-if MCP tools, the operator assistant
-and machine translation.
+the USP message shape, every path checked against the TR-181 list), the what-if MCP tools, the operator assistant,
+machine translation and fleet search (ranking, BSSID forms, LIKE escaping, limits, short queries,
+no client or device identifiers in results).
 
 No test calls a real API. The assistant tests inject a fake Claude client (single tool,
 several tools in one turn and across turns, tool errors, the turn cap, request shape,

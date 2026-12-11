@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation } from "react-router"
 
 import { AssistantPanel } from "@/components/assistant-panel"
 import { Brand } from "@/components/brand"
+import { CommandMenu } from "@/components/command-menu"
 import { LiveDataProvider, LiveIndicator } from "@/components/live"
 import { useApi, type AssistantStatus, type FleetSummary } from "@/lib/api"
 import { fmtTime } from "@/lib/format"
@@ -15,6 +16,7 @@ const NAV = [
   { to: "/fleet", label: "Fleet", match: "/fleet" },
   { to: "/homes", label: "Home", match: "/homes" },
   { to: "/campaigns", label: "Campaigns", match: "/campaigns" },
+  { to: "/buildings", label: "Buildings", match: "/buildings" },
   { to: "/explorer", label: "Explorer", match: "/explorer" },
   { to: "/health", label: "Health", match: "/health" },
   { to: "/integrations", label: "Integrations", match: "/integrations" },
@@ -79,6 +81,8 @@ export function AppShell() {
                 <Nav />
               </div>
               <div className="ml-auto flex items-center gap-2">
+                <CommandMenu pages={NAV} />
+                <Link to="/how-it-works" className="hidden rounded-full px-2 text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 xl:inline">How it works</Link>
                 <LiveIndicator className="hidden sm:inline-flex" />
                 <span
                   className="inline-flex h-7 items-center rounded-full border border-dashed border-foreground/30 px-3 text-[12px] font-medium whitespace-nowrap"

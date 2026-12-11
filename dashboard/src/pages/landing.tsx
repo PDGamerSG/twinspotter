@@ -53,7 +53,11 @@ function Hero() {
         </Button>
       </div>
       <p className="mt-5 text-[13px] text-muted-foreground">
-        Every result here comes from simulation. No radio hardware has been tested yet.
+        Every result here comes from simulation. No radio hardware has been tested yet.{" "}
+        <Link to="/how-it-works" className="font-medium text-foreground underline underline-offset-2">
+          See the architecture and results on one page
+        </Link>
+        .
       </p>
     </section>
   )

@@ -445,6 +445,12 @@ def create_app(
     app.include_router(privacy_router(store, queries_for, read_only=read_only, replay=replay, clock=clock))
     from .evidence import build_router as evidence_router  # incident evidence bundle and integrity manifest
     app.include_router(evidence_router(store, queries_for, session_scoped=session_triage, replay=replay))
+    from .buildings import build_router as buildings_router  # buildings view and the weekly operator report
+    app.include_router(buildings_router(store, queries_for, replay))
+    from .search import build_router as search_router  # fleet-wide search for the command menu
+    app.include_router(search_router(store))
+    from .metrics import build_router as metrics_router  # Prometheus metrics, computed from the store per scrape
+    app.include_router(metrics_router(store, replay, lambda: getattr(app.state, "webhooks", None)))
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
 
