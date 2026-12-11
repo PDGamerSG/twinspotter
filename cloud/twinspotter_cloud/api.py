@@ -1,0 +1,142 @@
+"""HTTP API of the Fleet service (section 9 of the design)."""
+
+from __future__ import annotations
+
+import json
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from . import __version__
+from .config import db_path
+from .contract import ContractError, parse_utc
+from .explain import explain_event
+from .queries import DEFAULT_WINDOW_HOURS, NotFound, Queries
+from .store import Store
+
+MAX_BATCH = 10_000
+
+Severity = Literal["info", "warning", "critical"]
+IncidentType = Literal["twin_detected", "downgrade_attempt"]
+
+
+def _check_ts(name: str, value: str | None) -> None:
+    if value is None:
+        return
+    try:
+        parse_utc(value)
+    except ValueError as exc:
+        raise HTTPException(422, f"{name}: {exc}") from None
+
+
+def create_app(store: Store | None = None) -> FastAPI:
+    store = store or Store(db_path())
+    q = Queries(store)
+    app = FastAPI(
+        title="TwinSpotter Fleet API",
+        version=__version__,
+        description="Joins Wi-Fi radio-security events across homes for ISP operations.",
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5273", "http://127.0.0.1:5273"],
+        allow_methods=["GET", "POST"],
+        allow_headers=["*"],
+    )
+    app.state.store = store
+
+    @app.get("/v1/health")
+    def health():
+        return {"status": "ok", "events": store.scalar("SELECT COUNT(*) FROM events")}
+
+    @app.post("/v1/events")
+    async def ingest(request: Request):
+        """Ingest a JSON array of contract events. Idempotent on `event_id`.
+
+        Valid events are stored even when others in the same batch are rejected; each rejection is
+        reported with its index in the batch and the contract errors.
+        """
+        try:
+            body = json.loads(await request.body())
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return JSONResponse({"detail": "body must be a JSON array of events"}, status_code=422)
+        if not isinstance(body, list):
+            return JSONResponse({"detail": "body must be a JSON array of events"}, status_code=422)
+        if len(body) > MAX_BATCH:
+            return JSONResponse({"detail": f"at most {MAX_BATCH} events per request"}, status_code=413)
+        return store.ingest(body).as_dict()
+
+    @app.get("/v1/fleet/summary")
+    def fleet_summary(now: str | None = None):
+        _check_ts("now", now)
+        return q.summary(now=now)
+
+    @app.get("/v1/homes")
+    def homes(now: str | None = None):
+        _check_ts("now", now)
+        return {"homes": q.homes(now=now)}
+
+    @app.get("/v1/homes/{home_id}")
+    def home(home_id: str, now: str | None = None):
+        _check_ts("now", now)
+        try:
+            return q.home(home_id, now=now)
+        except NotFound:
+            raise HTTPException(404, f"unknown home {home_id}") from None
+
+    @app.get("/v1/incidents")
+    def incidents(
+        home_id: str | None = None,
+        building_id: str | None = None,
+        type: IncidentType | None = None,
+        severity: Severity | None = None,
+        min_severity: Severity | None = None,
+        attacker_fp: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        limit: int = Query(500, ge=1, le=10_000),
+    ):
+        _check_ts("since", since)
+        _check_ts("until", until)
+        rows = q.incidents(
+            home_id=home_id,
+            building_id=building_id,
+            type=type,
+            severity=severity,
+            min_severity=min_severity,
+            attacker_fp=attacker_fp,
+            since=since,
+            until=until,
+            limit=limit,
+        )
+        return {"count": len(rows), "incidents": rows}
+
+    @app.get("/v1/fleet/campaigns")
+    def campaigns(
+        window_hours: float = Query(DEFAULT_WINDOW_HOURS, gt=0, le=24 * 365),
+        min_homes: int = Query(2, ge=2),
+        active_only: bool = False,
+        now: str | None = None,
+    ):
+        _check_ts("now", now)
+        cs = q.campaigns(window_hours=window_hours, min_homes=min_homes, active_only=active_only, now=now)
+        return {"window_hours": window_hours, "min_homes": min_homes, "count": len(cs), "campaigns": cs}
+
+    @app.get("/v1/fleet/readiness")
+    def readiness(limit: int = Query(20, ge=0, le=500)):
+        return q.readiness(limit=limit)
+
+    @app.get("/v1/explain/{event_id}")
+    def explain(event_id: str, lang: Literal["en", "hi", "ta"] = "en"):
+        ev = store.get(event_id)
+        if ev is None:
+            raise HTTPException(404, f"unknown event {event_id}")
+        return explain_event(ev, lang)
+
+    @app.exception_handler(ContractError)
+    async def _contract_error(_: Request, exc: ContractError):
+        return JSONResponse({"detail": exc.errors}, status_code=422)
+
+    return app
