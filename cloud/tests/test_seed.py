@@ -91,3 +91,27 @@ def test_devseed_cli_writes_jsonl(tmp_path):
     lines = out.read_text().splitlines()
     assert len(lines) > 50
     json.loads(lines[0])
+
+
+def test_devseed_has_notices_new_checks_and_the_new_plan_step():
+    from twinspotter_cloud.queries import incident_kind
+
+    events = generate(seed=7)
+    incidents = [e for e in events if e["type"] in ("twin_detected", "downgrade_attempt")]
+    kinds = Counter(incident_kind(e) for e in incidents)
+    assert kinds["notice"] >= 3
+    assert kinds["alarm"] >= 5
+    checks = {ev["check"] for e in incidents for ev in e["evidence"]}
+    assert {"new_same_ssid_bssid", "spoofed_deauth", "client_capture", "element_copy", "stronger_than_neighbours"} <= checks
+    actions = {p["action"] for e in events if e["type"] == "readiness_report" for p in e["plan"]}
+    assert "enable_transition_disable" in actions
+
+    s = Store(":memory:")
+    s.ingest(events)
+    q = Queries(s)
+    camps = q.campaigns()
+    assert any(not c["confirmed"] for c in camps)  # a campaign made only of notices
+    assert any(c["confirmed"] and c["notice_events"] for c in camps)  # a notice that escalated inside a campaign
+    assert any(i["kind"] == "notice" and i["escalated"] for i in q.incidents(limit=10_000))
+    statuses = Counter(h["status"] for h in q.homes())
+    assert statuses["notice"] >= 2

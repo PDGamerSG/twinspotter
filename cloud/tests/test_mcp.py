@@ -153,3 +153,27 @@ async def test_fleet_readiness_and_summary(client):
     r = await client.call_tool("fleet_summary", {})
     assert r.structured_content["active_campaigns"] == 1
     assert r.structured_content["homes_total"] == 2
+
+
+@pytest.mark.anyio
+async def test_home_with_only_a_notice_is_not_under_attack(client):
+    r = await client.call_tool("home_security_status", {"home_id": "home-0043"})
+    s = r.structured_content
+    assert s["status"] == "notice"
+    assert s["open_incidents"] == 0
+    assert s["open_notices"] == 1
+    assert "not" in s["status_meaning"] and "confirm" in s["status_meaning"]
+    assert s["latest_incident"]["kind"] == "notice"
+    assert s["latest_incident"]["explanation"]["kind"] == "notice"
+
+
+@pytest.mark.anyio
+async def test_incident_and_campaign_tools_carry_the_distinction(client):
+    r = await client.call_tool("fleet_incidents", {"kind": "notice"})
+    assert [i["home_id"] for i in r.structured_content["incidents"]] == ["home-0043"]
+    r = await client.call_tool("fleet_campaigns", {})
+    c = r.structured_content["campaigns"][0]
+    assert c["confirmed"] is True
+    assert {h["home_id"]: h["notice_only"] for h in c["homes"]} == {"home-0042": False, "home-0043": True}
+    r = await client.call_tool("fleet_summary", {})
+    assert r.structured_content["open_notices"] == 1

@@ -41,7 +41,7 @@ MT_TARGET = {c: target for c, *_, target in LANGUAGES if target is not None}
 NAMES = {c: name for c, name, *_ in LANGUAGES}
 
 TEXT_FIELDS = ("title", "what_happened", "what_it_means", "what_to_do", "urgency")
-LIST_FIELDS = ("evidence", "steps")
+LIST_FIELDS = ("evidence", "steps", "check_notes")
 
 
 class TranslationError(RuntimeError):
@@ -180,7 +180,7 @@ def translate_explanation(en: dict[str, Any], lang: str, translator: Translator,
         store.put_translation(en["event_id"], lang, version, body)
         return body
 
-    body = {**en, "evidence": list(en.get("evidence") or []), "steps": list(en.get("steps") or [])}
+    body = {**en, **{f: list(en.get(f) or []) for f in LIST_FIELDS}}
     for (field, idx, _), out in zip(pieces, translated):
         if idx is None:
             body[field] = out

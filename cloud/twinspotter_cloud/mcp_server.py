@@ -15,19 +15,32 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from . import __version__
 from .config import db_path
-from .explain import explain_event
+from .explain import ACTION_NAMES, explain_event
 from .queries import DEFAULT_WINDOW_HOURS, NotFound, Queries
 from .store import Store
 
 Lang = Literal["en", "hi", "ta"]
 Severity = Literal["info", "warning", "critical"]
 IncidentType = Literal["twin_detected", "downgrade_attempt"]
+IncidentKind = Literal["alarm", "warning", "notice", "info"]
+
+STATUS_MEANING = {
+    "critical": "Under attack: an open alarm with evidence of an attack on this home's Wi-Fi.",
+    "warning": "Suspicious activity: an open warning that is not yet an alarm.",
+    "notice": (
+        "Not under attack: a new network with this home's name appeared nearby and no harm has been seen. "
+        "It is not known yet whether it is a neighbour's network; the household or operator should confirm."
+    ),
+    "info": "Informational events only; nothing to act on.",
+    "ok": "No open incidents.",
+}
 
 INSTRUCTIONS = (
     "Read-only access to the TwinSpotter Fleet: Wi-Fi radio-security events (evil twins, WPA3 downgrade "
     "attempts) and WPA3 readiness for the homes of one ISP. Times are UTC. 'Open' incidents and 'active' "
-    "campaigns are counted against the fleet clock (newest event received). Data from the demo comes from "
-    "simulation."
+    "campaigns are counted against the fleet clock (newest event received). Each incident has a kind: "
+    "'alarm' (critical, evidence of an attack), 'warning', or 'notice' (a new network with the home's name "
+    "and no sign of harm: a question to confirm, not an attack). Data from the demo comes from simulation."
 )
 
 
@@ -37,9 +50,10 @@ def build_server(store: Store) -> MCPServer:
 
     @mcp.tool()
     def home_security_status(home_id: str, lang: Lang = "en") -> dict[str, Any]:
-        """Security status of one home: status (ok, info, warning, critical), open and total incidents,
-        the latest incident with its evidence and a plain-language explanation (en, hi or ta), WPA3
-        readiness score, witnesses online and the campaigns the home is part of."""
+        """Security status of one home: status (ok, info, notice, warning, critical) and what it means,
+        open incidents (alarms and warnings) and open notices (same-name networks to confirm, not
+        attacks), the latest incident with its kind, evidence and a plain-language explanation (en, hi
+        or ta), WPA3 readiness score, witnesses online and the campaigns the home is part of."""
         try:
             d = q.home(home_id)
         except NotFound:
@@ -49,8 +63,12 @@ def build_server(store: Store) -> MCPServer:
             "home_id": home_id,
             "building_id": d["building_id"],
             "status": d["status"],
+            "status_meaning": STATUS_MEANING[d["status"]],
             "open_incidents": d["open_incidents"],
+            "open_notices": d["open_notices"],
             "incident_count": d["incident_count"],
+            "notice_count": d["notice_count"],
+            "notice_in_confirmed_campaign": d["notice_in_confirmed_campaign"],
             "last_seen": d["last_seen"],
             "readiness_score": d["readiness_score"],
             "security_mode": d["security_mode"],
@@ -64,6 +82,10 @@ def build_server(store: Store) -> MCPServer:
                 "ts": latest["ts"],
                 "type": latest["type"],
                 "severity": latest["severity"],
+                "kind": latest["kind"],
+                "escalated": latest["escalated"],
+                "subject_bssid": latest["subject_bssid"],
+                "bssid_cloned": latest["bssid_cloned"],
                 "score": latest["score"],
                 "attacker_fp": latest["attacker_fp"],
                 "witnesses_heard": latest["witnesses_heard"],
@@ -83,11 +105,14 @@ def build_server(store: Store) -> MCPServer:
         attacker_fp: str | None = None,
         since: str | None = None,
         until: str | None = None,
+        kind: IncidentKind | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
         """Twin and downgrade incidents across the fleet, newest first, with full evidence. Filter by
-        home, building, type, exact or minimum severity, attacker fingerprint, and a UTC time range
-        (ISO 8601, for example 2026-12-11T10:00:00Z)."""
+        home, building, type, exact or minimum severity, attacker fingerprint, a UTC time range
+        (ISO 8601, for example 2026-12-11T10:00:00Z) and kind: 'alarm' (critical), 'warning', or
+        'notice' (a new same-name network to confirm, not an attack). A notice with `escalated` true
+        was followed by an alarm from the same BSSID in that home."""
         try:
             rows = q.incidents(
                 home_id=home_id,
@@ -98,6 +123,7 @@ def build_server(store: Store) -> MCPServer:
                 attacker_fp=attacker_fp,
                 since=since,
                 until=until,
+                kind=kind,
                 limit=max(1, min(limit, 1000)),
             )
         except ValueError as exc:
@@ -110,7 +136,8 @@ def build_server(store: Store) -> MCPServer:
     ) -> dict[str, Any]:
         """Campaigns: the same attacker radio fingerprint seen by at least `min_homes` homes, where
         consecutive sightings are no more than `window_hours` apart. Returns homes, buildings, time
-        span and severity for each campaign, newest first."""
+        span and severity for each campaign, newest first. `confirmed` is false when every sighting is a
+        notice (no alarm or warning yet); per home, `notice_only` marks homes that only saw notices."""
         if window_hours <= 0 or min_homes < 2:
             raise ToolError("window_hours must be > 0 and min_homes must be >= 2")
         cs = q.campaigns(window_hours=window_hours, min_homes=min_homes, active_only=active_only)
@@ -126,8 +153,10 @@ def build_server(store: Store) -> MCPServer:
     @mcp.tool()
     def fleet_summary() -> dict[str, Any]:
         """Headline figures for the whole fleet: fleet clock, homes total and protected, buildings,
-        witnesses online, open incidents by severity and type, active campaigns, median readiness and
-        homes ready for WPA3-only. Call this first for a general 'how is the fleet' question."""
+        witnesses online, open incidents (alarms and warnings) by severity and type, open notices and
+        homes to confirm (same-name networks, not attacks), active confirmed and unconfirmed campaigns,
+        median readiness and homes ready for WPA3-only. Call this first for a general 'how is the
+        fleet' question."""
         return q.summary()
 
     @mcp.tool()
@@ -142,6 +171,7 @@ def build_server(store: Store) -> MCPServer:
         if plan["available"]:
             report = store.get(plan["report_event_id"])
             plan["steps_text"] = explain_event(report, lang)["steps"]
+            plan["step_labels"] = [ACTION_NAMES[lang].get(p["action"], p["action"]) for p in plan["steps"]]
         return plan
 
     return mcp

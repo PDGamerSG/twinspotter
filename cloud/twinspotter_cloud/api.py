@@ -25,6 +25,7 @@ MAX_BATCH = 10_000
 
 Severity = Literal["info", "warning", "critical"]
 IncidentType = Literal["twin_detected", "downgrade_attempt"]
+IncidentKind = Literal["alarm", "warning", "notice", "info"]
 
 
 def _check_ts(name: str, value: str | None) -> None:
@@ -130,8 +131,11 @@ def create_app(
         attacker_fp: str | None = None,
         since: str | None = None,
         until: str | None = None,
+        kind: IncidentKind | None = None,
         limit: int = Query(500, ge=1, le=10_000),
     ):
+        """Twin and downgrade events, newest first. `kind` filters by how the fleet reads them:
+        `alarm` (critical), `warning`, `notice` (a same-name network to confirm) or `info`."""
         _check_ts("since", since)
         _check_ts("until", until)
         rows = q.incidents(
@@ -143,6 +147,7 @@ def create_app(
             attacker_fp=attacker_fp,
             since=since,
             until=until,
+            kind=kind,
             limit=limit,
         )
         return {"count": len(rows), "incidents": rows}

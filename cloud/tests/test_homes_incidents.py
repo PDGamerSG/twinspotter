@@ -17,9 +17,14 @@ def test_homes_list_from_sample(seeded):
     assert h42["status"] == "critical"
     assert h42["witnesses_online"] == 2
     assert h42["last_seen"] == "2026-12-11T10:20:11Z"
+    assert h42["open_notices"] == 0
+    # Sample event 02 is a twin with its own BSSID and severity warning: a notice to confirm.
     h43 = homes["home-0043"]
     assert h43["readiness_score"] is None
-    assert h43["status"] == "warning"
+    assert h43["status"] == "notice"
+    assert h43["open_incidents"] == 0
+    assert h43["open_notices"] == 1
+    assert h43["incident_count"] == 1
 
 
 def test_home_detail(seeded):
@@ -67,6 +72,18 @@ def test_incident_filters(seeded):
     assert ids(building_id="bldg-07", since="2026-12-11T10:16:00Z") == ["03", "02"]
     assert ids(until="2026-12-11T10:16:00Z") == ["01"]
     assert ids(limit=1) == ["03"]
+    assert ids(kind="notice") == ["02"]
+    assert ids(kind="alarm") == ["03", "01"]
+    assert ids(kind="warning") == []
+
+
+def test_incidents_carry_their_kind(seeded):
+    kinds = {i["event_id"][-2:]: i["kind"] for i in seeded.get("/v1/incidents").json()["incidents"]}
+    assert kinds == {"01": "alarm", "02": "notice", "03": "alarm"}
+
+
+def test_incident_kind_filter_rejects_unknown_value(seeded):
+    assert seeded.get("/v1/incidents", params={"kind": "panic"}).status_code == 422
 
 
 def test_incident_filter_rejects_bad_type(seeded):
@@ -92,9 +109,14 @@ def test_fleet_summary(seeded):
     assert s["fleet_clock"] == "2026-12-11T10:20:11Z"
     assert s["homes_total"] == 2
     assert s["homes_protected"] == 2
-    assert s["open_incidents"] == 3
+    assert s["open_incidents"] == 2  # alarms and warnings; notices are counted separately
     assert s["open_critical"] == 2
+    assert s["open_warning"] == 0
+    assert s["open_notices"] == 1
+    assert s["homes_with_open_incidents"] == 1
+    assert s["homes_to_confirm"] == 1
     assert s["active_campaigns"] == 1
+    assert s["active_unconfirmed_campaigns"] == 0
     assert s["buildings"] == 1
 
 

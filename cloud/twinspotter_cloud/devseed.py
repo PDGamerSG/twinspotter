@@ -5,9 +5,17 @@ available. It is not a simulation of radio behaviour: values are drawn at random
 within plausible ranges. Every event follows the frozen contract.
 
 Layout: two buildings (bldg-07 with 8 homes, bldg-12 with 6 homes) and 6
-stand-alone homes. One active campaign hits 5 homes in bldg-07; one older
-campaign hit 2 homes in bldg-12; one fingerprint is seen in two homes days apart
-(not a campaign); one home has a lone incident; one home stopped reporting.
+stand-alone homes. One active campaign hits 5 homes in bldg-07 with alarms; in
+one of them a notice (new same-name network) escalates to an alarm on the same
+BSSID, and a sixth home only sees a notice from the same transmitter. One older
+campaign hit 2 homes in bldg-12. One transmitter shows the names of three other
+bldg-12 homes with no sign of harm: a campaign of notices only, unconfirmed. One
+fingerprint is seen in two homes days apart (not a campaign); one home has a
+lone notice (a new neighbour with the same name); one home stopped reporting.
+
+Twins with their own BSSID follow the two tiers of design section 14: a notice
+(severity warning, check `new_same_ssid_bssid`) or an alarm (severity critical,
+with `spoofed_deauth`, `client_capture`, `element_copy` or `rsn_downgrade`).
 """
 
 from __future__ import annotations
@@ -153,6 +161,14 @@ class _Gen:
             steps.append({"action": "require_pmf", "detail": "Require protected management frames on the main network"})
             if not trans:
                 steps.append({"action": "set_wpa3_only", "detail": "Switch the main network to WPA3-only"})
+        if not trans:
+            # Last step, once every device on the main network supports WPA3 (design section 14).
+            steps.append(
+                {
+                    "action": "enable_transition_disable",
+                    "detail": "Turn on WPA3 Transition Disable so devices refuse a WPA2 copy of the network",
+                }
+            )
         return [{"step": i, **s} for i, s in enumerate(steps, start=1)]
 
     def readiness(self, home: dict[str, Any], latest_before: datetime = END) -> None:
@@ -203,17 +219,35 @@ class _Gen:
 
     # ---- incidents ---------------------------------------------------------------------
 
-    def twin(self, home: dict[str, Any], ts: datetime, fp: str, cloned: bool, security: str = "WPA2-PSK") -> None:
+    def twin(
+        self,
+        home: dict[str, Any],
+        ts: datetime,
+        fp: str,
+        cloned: bool,
+        security: str = "WPA2-PSK",
+        tier: str = "alarm",
+        bssid: str | None = None,
+        harms: tuple[str, ...] = ("element_copy", "spoofed_deauth"),
+    ) -> str:
+        """Emit one twin event and return its subject BSSID.
+
+        `cloned` twins copy the home's own BSSID. Other twins use their own BSSID and follow the two
+        tiers of design section 14: `tier="notice"` (severity warning, a new same-name network with no
+        sign of harm) or `tier="alarm"` (severity critical, with the evidence of harm in `harms`)."""
         ws = home["witnesses"]
         if cloned and len(ws) > 1:
             heard = sorted(self.rng.sample(ws[1:], self.rng.randint(1, len(ws) - 1)))
             if self.rng.random() < 0.3:
                 heard = ["gw"] + heard
+        elif not cloned and len(ws) > 1 and self.rng.random() < 0.5:
+            heard = ["gw", self.rng.choice(ws[1:])]
         else:
             heard = ["gw"]
+        subject = home["bssid"] if cloned else (bssid or self.mac())
         evidence: list[dict[str, Any]] = []
-        for w in heard:
-            if cloned:
+        if cloned:
+            for w in heard:
                 base = self.rng.randint(-74, -58)
                 evil = base + self.rng.randint(12, 26)
                 gap = self.rng.randint(400, 3000)
@@ -230,32 +264,64 @@ class _Gen:
                 if w == "gw" and self.rng.random() < 0.5:
                     evidence.append({"check": "self_bssid", "witness_id": "gw", "observed": "beacon with own BSSID not sent by gw",
                                      "expected": "no foreign frames with own BSSID", "weight": 0.5})
-            else:
-                evidence += [
-                    {"check": "ssid_impersonation", "witness_id": w,
-                     "observed": f"home SSID from unknown BSSID at {self.rng.randint(-60, -45)} dBm",
-                     "expected": "home SSID only from home access points", "weight": 0.6},
-                    {"check": "ie_mismatch", "witness_id": w, "observed": f"fingerprint {self.hexid(4)}",
-                     "expected": f"fingerprint {self.hexid(4)}", "weight": 0.4},
-                ]
+        else:
+            rssi = self.rng.randint(-62, -44)
+            for w in heard:
+                evidence.append(
+                    {"check": "new_same_ssid_bssid", "witness_id": w,
+                     "observed": f"home SSID from {subject} at {rssi + self.rng.randint(-6, 6)} dBm",
+                     "expected": "home SSID only from home access points", "weight": 0.5}
+                )
+            if self.rng.random() < 0.6:
+                evidence.append(
+                    {"check": "stronger_than_neighbours", "witness_id": "gw",
+                     "observed": f"{rssi} dBm, strongest of {self.rng.randint(4, 11)} nearby networks",
+                     "expected": f"neighbour networks at {self.rng.randint(-80, -68)} dBm or weaker", "weight": 0.2}
+                )
+            if tier == "alarm":
+                weak = security.upper() == "OPEN" or (security == "WPA2-PSK" and home.get("mode") == "WPA3")
+                if weak:
+                    evidence.append({"check": "rsn_downgrade", "witness_id": "gw", "observed": f"{security}, no PMF",
+                                     "expected": f"{home.get('mode', 'WPA3-transition')}, PMF capable", "weight": 0.6})
+                if "element_copy" in harms:
+                    n = self.rng.randint(10, 12)
+                    evidence.append({"check": "element_copy", "witness_id": "gw",
+                                     "observed": f"{n} of 12 beacon elements identical to gw",
+                                     "expected": "at most 6 of 12 for an unrelated access point", "weight": 0.5})
+                if "spoofed_deauth" in harms:
+                    w = self.rng.choice(ws)
+                    evidence.append({"check": "spoofed_deauth", "witness_id": w,
+                                     "observed": f"{self.rng.randint(6, 40)} deauth frames from {home['bssid']} not sent by gw",
+                                     "expected": "no deauth frames from home BSSIDs that gw did not send", "weight": 0.8})
+                if "client_capture" in harms:
+                    dev = next((d["device_id"] for d in home.get("devices", [])), "dev-" + self.hexid(6))
+                    evidence.append({"check": "client_capture", "witness_id": "gw",
+                                     "observed": f"{dev} joined {subject} {self.rng.randint(2, 9)} s after deauth",
+                                     "expected": "home clients join only home BSSIDs", "weight": 0.9})
         total_w = sum(e["weight"] for e in evidence)
         for e in evidence:
             e["weight"] = round(e["weight"] / total_w, 3)
-        score = round(self.rng.uniform(0.9, 0.99) if cloned else self.rng.uniform(0.72, 0.89), 2)
+        if cloned or tier == "alarm":
+            score = round(self.rng.uniform(0.9, 0.99), 2)
+            severity = "critical"
+        else:
+            score = round(self.rng.uniform(0.45, 0.7), 2)
+            severity = "warning"
         self.emit(
-            home, ts, "twin_detected", "critical" if score >= 0.9 else "warning",
+            home, ts, "twin_detected", severity,
             ssid=home["ssid"],
-            subject_bssid=home["bssid"] if cloned else self.mac(),
+            subject_bssid=subject,
             bssid_cloned=cloned,
             score=score,
             witnesses_total=len(ws),
             witnesses_heard=heard,
             evidence=evidence,
             attacker_fp=fp,
-            time_to_detect_ms=self.rng.randint(900, 6500),
+            time_to_detect_ms=self.rng.randint(900, 6500) if severity == "critical" else self.rng.randint(3000, 12000),
             advertised_security=security,
             client_id=None,
         )
+        return subject
 
     def downgrade(self, home: dict[str, Any], ts: datetime, fp: str) -> None:
         ws = home["witnesses"]
@@ -297,17 +363,27 @@ class _Gen:
             self.heartbeats(h, offline_since=cutoff)
 
         # Active campaign in bldg-07: one transmitter walks the corridor over about two hours.
+        # In the first home it is first a new same-name network (a notice), then pushes a device off
+        # the home network and captures it (an alarm on the same BSSID): the notice escalated.
         fp_a = "fp-" + self.hexid(8)
         t = END - timedelta(hours=3, minutes=20)
         downgrades = 0
-        for hid in ["home-0203", "home-0201", "home-0204", "home-0207", "home-0206"]:
+        for i, hid in enumerate(["home-0203", "home-0201", "home-0204", "home-0207", "home-0206"]):
             h = by_id[hid]
-            cloned = len(h["witnesses"]) > 1
-            self.twin(h, t, fp_a, cloned=cloned, security="WPA2-PSK" if cloned else "OPEN")
-            if cloned and h["mode"] != "WPA2" and (downgrades < 2 or self.rng.random() < 0.5):
-                self.downgrade(h, t + timedelta(minutes=self.rng.randint(3, 9)), fp_a)
-                downgrades += 1
+            if i == 0:
+                b = self.twin(h, t, fp_a, cloned=False, tier="notice")
+                self.twin(h, t + timedelta(minutes=self.rng.randint(4, 8)), fp_a, cloned=False, bssid=b,
+                          harms=("spoofed_deauth", "client_capture"))
+            else:
+                cloned = len(h["witnesses"]) > 1
+                self.twin(h, t, fp_a, cloned=cloned, security="WPA2-PSK" if cloned else "OPEN")
+                if cloned and h["mode"] != "WPA2" and (downgrades < 2 or self.rng.random() < 0.5):
+                    self.downgrade(h, t + timedelta(minutes=self.rng.randint(3, 9)), fp_a)
+                    downgrades += 1
             t += timedelta(minutes=self.rng.randint(14, 32))
+        # The same transmitter only shows its copy of the name at the end of the corridor: a notice in a
+        # confirmed campaign.
+        self.twin(by_id["home-0208"], t, fp_a, cloned=False, tier="notice")
 
         # Older campaign in bldg-12, two days ago.
         fp_b = "fp-" + self.hexid(8)
@@ -316,13 +392,21 @@ class _Gen:
             self.twin(by_id[hid], t, fp_b, cloned=len(by_id[hid]["witnesses"]) > 1)
             t += timedelta(minutes=47)
 
+        # One transmitter shows the names of three other bldg-12 homes, with no sign of harm: a
+        # campaign made only of notices (unconfirmed).
+        fp_n = "fp-" + self.hexid(8)
+        t = END - timedelta(hours=6, minutes=10)
+        for hid in ["home-0303", "home-0304", "home-0306"]:
+            self.twin(by_id[hid], t, fp_n, cloned=False, tier="notice")
+            t += timedelta(minutes=self.rng.randint(20, 50))
+
         # Same fingerprint in two stand-alone homes, three days apart: not a campaign at 24 h.
         fp_c = "fp-" + self.hexid(8)
-        self.twin(by_id["home-0402"], END - timedelta(days=3, hours=2), fp_c, cloned=False)
+        self.twin(by_id["home-0402"], END - timedelta(days=3, hours=2), fp_c, cloned=False, tier="notice")
         self.twin(by_id["home-0405"], END - timedelta(hours=5), fp_c, cloned=False, security="OPEN")
 
-        # A lone incident.
-        self.twin(by_id["home-0403"], END - timedelta(hours=9), "fp-" + self.hexid(8), cloned=False)
+        # A lone notice: a new neighbour whose network has the same name.
+        self.twin(by_id["home-0403"], END - timedelta(hours=9), "fp-" + self.hexid(8), cloned=False, tier="notice")
 
         self.events.sort(key=lambda e: (e["ts"], e["event_id"]))
         return self.events
