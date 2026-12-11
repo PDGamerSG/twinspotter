@@ -9,6 +9,7 @@ import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "rec
 import { useFleetClock } from "@/components/app-shell"
 import { FEED_LIMIT, LiveIndicator, feedLabel, useLiveData } from "@/components/live"
 import { ApiError, Eyebrow, KindBadge, Mono, PageHeader, PageSkeleton, StatusBadge } from "@/components/status"
+import { TriageActions } from "@/components/triage"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -483,7 +484,9 @@ function RecentIncidents() {
     <Card>
       <CardHeader>
         <CardTitle>Latest incidents</CardTitle>
-        <CardDescription>Alarms, warnings and same-name networks to confirm, newest first.</CardDescription>
+        <CardDescription>
+          Alarms, warnings and same-name networks to confirm, newest first. Triage them here or on the home page.
+        </CardDescription>
         <CardAction>
           <Badge variant="secondary" className="font-mono">
             {incidents?.length ?? "…"}
@@ -516,25 +519,26 @@ function RecentIncidents() {
           <span className="py-4 text-muted-foreground">No incidents of this kind.</span>
         ) : null}
         {(incidents ?? []).map((i) => (
-          <Link
-            key={i.event_id}
-            to={`/homes/${i.home_id}?event=${i.event_id}`}
-            className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5 rounded-xl px-2 py-2 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <span className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate font-medium">{incidentLabel(i)}</span>
-              <Mono className="text-muted-foreground">{i.home_id}</Mono>
-            </span>
-            <span className="flex items-center gap-1">
-              {i.escalated ? <Badge variant="critical">Escalated</Badge> : null}
-              <KindBadge kind={i.kind} />
-            </span>
-            <span className="truncate text-[12px] text-muted-foreground">
-              {fmtTime(i.ts)} · "{i.ssid}" · score {pct(i.score)} · heard by {i.witnesses_heard.length}/
-              {i.witnesses_total} · <Mono className="text-[11px]">{i.attacker_fp}</Mono>
-            </span>
-            <span />
-          </Link>
+          <div key={i.event_id} className="flex flex-col gap-1.5 rounded-xl px-2 py-2 hover:bg-muted/60">
+            <Link
+              to={`/homes/${i.home_id}?event=${i.event_id}`}
+              className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-0.5 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="truncate font-medium">{incidentLabel(i)}</span>
+                <Mono className="text-muted-foreground">{i.home_id}</Mono>
+              </span>
+              <span className="flex items-center gap-1">
+                {i.escalated ? <Badge variant="critical">Escalated</Badge> : null}
+                <KindBadge kind={i.kind} />
+              </span>
+              <span className="col-span-2 truncate text-[12px] text-muted-foreground">
+                {fmtTime(i.ts)} · "{i.ssid}" · <Mono className="text-[11px]">{i.subject_bssid}</Mono> · score {pct(i.score)} ·
+                heard by {i.witnesses_heard.length}/{i.witnesses_total}
+              </span>
+            </Link>
+            <TriageActions incident={i} size="xs" showBadge />
+          </div>
         ))}
       </CardContent>
     </Card>
@@ -574,7 +578,7 @@ export function FleetPage() {
           label="Open incidents"
           value={s.open_incidents}
           tone="critical"
-          hint={`Alarms and warnings: ${s.open_critical} critical, ${s.open_warning} warning, in ${s.homes_with_open_incidents} homes`}
+          hint={`Alarms and warnings: ${s.open_critical} critical, ${s.open_warning} warning, in ${s.homes_with_open_incidents} homes${s.open_acknowledged ? `; ${s.open_acknowledged} acknowledged` : ""}`}
         />
         <Kpi
           label="To confirm"
