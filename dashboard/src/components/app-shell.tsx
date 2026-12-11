@@ -16,6 +16,7 @@ const NAV = [
   { to: "/homes", label: "Home", match: "/homes" },
   { to: "/campaigns", label: "Campaigns", match: "/campaigns" },
   { to: "/explorer", label: "Explorer", match: "/explorer" },
+  { to: "/health", label: "Health", match: "/health" },
   { to: "/integrations", label: "Integrations", match: "/integrations" },
   { to: "/privacy", label: "Privacy", match: "/privacy" },
 ]
@@ -23,7 +24,7 @@ const NAV = [
 function Nav() {
   const { pathname } = useLocation()
   return (
-    <nav aria-label="Dashboard" className="flex items-center gap-0.5 rounded-full bg-secondary p-0.5">
+    <nav aria-label="Dashboard" className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-secondary p-0.5">
       {NAV.map((n) => {
         const active = pathname.startsWith(n.match)
         return (
@@ -32,7 +33,7 @@ function Nav() {
             to={n.to}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "inline-flex h-8 items-center rounded-full px-3.5 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
+              "inline-flex h-8 shrink-0 items-center rounded-full px-3.5 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
               active
                 ? "bg-card text-foreground shadow-[0_1px_2px_oklch(0_0_0/10%)]"
                 : "text-muted-foreground hover:text-foreground"

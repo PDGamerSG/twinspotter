@@ -63,6 +63,23 @@ The dashboard has three views:
   and the delivered-late summary with the replay's simulated WAN outages
   (`GET /v1/fleet/delivery`). Downloads go through `fetch` with the session header, so this
   browser's triage shows in the exported status fields.
+- **Health** (`/health`): witness health and coverage posture from `GET /v1/fleet/health`. Six
+  figures (healthy, degraded and stale homes; heartbeat delivery over 24 h with the 7-day rate;
+  witnesses online of installed; homes over budget); a table of the homes with an issue, sortable
+  by home, health, missing witnesses, heartbeats received, CPU and since, with one badge per
+  reason (the detail in the tooltip); the cost of the witness on each gateway as one dot per home
+  on a CPU and a memory scale with the budget as a dashed line, and the note that the figures are
+  values reported by the simulated gateways, measured on a laptop; the coverage posture: homes per
+  deployment tier as bars with the benchmark's A4 alarm rate under each bar, labelled simulation,
+  homes that would gain coverage with one more node (expandable lists of home IDs) and homes
+  below their installed tier now; and, in replay mode, the issues the replay scripted into the
+  demo. Page code in `src/pages/health.tsx`, types and sorting in `src/lib/health.ts` (tested in
+  `tests/health.test.ts`).
+- **Witness health** strip (Home view, under the header; `src/components/home-health-strip.tsx`):
+  the home's health and reasons, the last seven days of heartbeats as ticks (amber when a witness
+  was missing, red when over budget, a dashed outline over a gap), heartbeats received of expected,
+  and the deployment tier with the A4 alarm rate in simulation and the rate with one more node.
+  A "Scripted" badge marks a home whose issue the replay scripted. From `GET /v1/homes/{id}/health`.
 - **Delivered late** badge: on the Fleet incident list, the recent-events list and the Home
   timeline, for events that reached the Fleet service more than 5 minutes after detection
   (`delayed` from the API). The tooltip gives both times. The detection is unchanged; the

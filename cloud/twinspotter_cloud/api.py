@@ -429,6 +429,9 @@ def create_app(
         except AssistantError as exc:
             return JSONResponse({"detail": exc.detail}, status_code=exc.status, headers=exc.headers)
 
+    from .health import mount as mount_health  # witness health and coverage posture
+    mount_health(app, store, replay)
+
     @app.exception_handler(ContractError)
     async def _contract_error(_: Request, exc: ContractError):
         return JSONResponse({"detail": exc.errors}, status_code=422)

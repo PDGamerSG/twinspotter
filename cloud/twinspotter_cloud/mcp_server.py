@@ -196,6 +196,8 @@ def build_server(store: Store) -> MCPServer:
             plan["step_labels"] = [ACTION_NAMES[lang].get(p["action"], p["action"]) for p in plan["steps"]]
         return plan
 
+    from .health import register_mcp_tools as health_tools  # witness health and coverage posture
+    health_tools(mcp, store)
     from .whatif_routes import register_mcp_tools  # migration what-if and dry-run USP plan tools
     register_mcp_tools(mcp, store)
     from .household import register_mcp_tools as household_tools  # household answer state, read-only

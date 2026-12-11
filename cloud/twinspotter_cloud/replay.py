@@ -13,6 +13,9 @@ original `ts` but are ingested only when the window ends, in one burst, as the e
 spool. The homes and windows are chosen from the file, deterministically (see `plan_outages`), and the
 seeded history carries the same late deliveries. The file itself is unchanged.
 
+Scripted witness-health issues (TWINSPOTTER_REPLAY_HEALTH_ISSUES, default on): a few homes' heartbeats are rewritten
+in the timeline (a witness offline, a gap, CPU over budget; see `health_sim.py`), so the health view is not all green.
+
 Replayed events go through `Store.ingest`, the same contract validation as `POST /v1/events`; read-only mode
 blocks HTTP ingest only. Events older than the retention window are deleted (the newest readiness report of
 each home is kept) and the table is capped. Everything replayed is simulation; nothing is radio traffic.
@@ -33,6 +36,7 @@ from typing import Any, Callable
 
 from . import config
 from .contract import INCIDENT_TYPES, format_utc, parse_utc
+from .health_sim import apply_health_issues, plan_health_issues
 from .store import IngestResult, Store
 
 log = logging.getLogger("twinspotter.replay")
@@ -84,6 +88,7 @@ class ReplaySettings:
     retention_hours: float = 192.0   # events older than this are deleted (newest readiness per home kept)
     max_events: int = 60_000         # hard cap on stored events (oldest heartbeats go first)
     wan_outages: int = 0             # simulated WAN outages per period (late, bursty deliveries; env default 3)
+    health_issues: bool = False      # scripted witness-health issues (health_sim.py; env default on)
 
     @classmethod
     def from_env(cls) -> "ReplaySettings":
@@ -96,6 +101,7 @@ class ReplaySettings:
             retention_hours=config.env_float("TWINSPOTTER_REPLAY_RETENTION_HOURS", 192.0, minimum=1.0),
             max_events=config.env_int("TWINSPOTTER_REPLAY_MAX_EVENTS", 60_000, minimum=1000),
             wan_outages=config.env_int("TWINSPOTTER_REPLAY_WAN_OUTAGES", 3, minimum=0),
+            health_issues=config.env_flag("TWINSPOTTER_REPLAY_HEALTH_ISSUES", True),
         )
 
 
@@ -144,6 +150,8 @@ class Replay:
         self.period = max(settings.period_hours * HOUR, math.ceil((span + 1) / HOUR) * HOUR)
         self.lead = min(settings.lead_hours * HOUR, self.period)
         self.timeline = [(t - self.origin, ev) for t, ev in timeline]
+        self.health_issues = plan_health_issues(self.timeline, self.period) if settings.health_issues else []
+        self.timeline = apply_health_issues(self.timeline, self.health_issues)
         self.start: float | None = None
         self.cycle = 1
         self.index = 0
@@ -271,6 +279,7 @@ class Replay:
                 }
                 for o in self.outages
             ],
+            "health_issues": [i.status() for i in self.health_issues],
             "held_events": len(self.held),
             "delivered_late": self.delivered_late,
         }
