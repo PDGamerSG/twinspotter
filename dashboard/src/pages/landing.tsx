@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { usePageTitle } from "@/lib/use-page-title"
 import { cn } from "@/lib/utils"
 
-const REPORT_URL = "https://github.com/PDGamerSG/twinspotter/blob/main/bench/results/summary.md"
+const REPORT_URL = "/benchmark-summary.txt"
 
 function SimLabel({ className }: { className?: string }) {
   return (
