@@ -193,6 +193,7 @@ def test_request_shape(seeded_store, monkeypatch):
     prompt = system[0]["text"]
     assert "only from" in prompt and "simulated" in prompt and "cannot change" in prompt
     assert "does not contain" in prompt
+    assert "notice" in prompt and "under attack" in prompt
     assert call["cache_control"] == {"type": "ephemeral"}
     assert call["fallbacks"] == "default"
     assert "server-side-fallback-2026-07-01" in call["betas"]
@@ -402,3 +403,17 @@ def test_real_sdk_request_and_response_round_trip(seeded_store):
     assert assistant_turn["content"][1] == {"type": "tool_use", "id": "toolu_01", "name": "fleet_summary", "input": {}}
     assert results_turn["content"][0]["tool_use_id"] == "toolu_01"
     assert json.loads(results_turn["content"][0]["content"])["homes_total"] == 2
+
+
+def test_grounding_summary_separates_notices_from_attacks(store, sample_events):
+    store.ingest(sample_events)
+    fake = FakeClaude(
+        [
+            response(tool_use("home_security_status", {"home_id": "home-0043"}), tool_use("fleet_campaigns", {}, id="t2")),
+            response(text("home-0043 has a same-name network to confirm.")),
+        ]
+    )
+    body = ask(make(store, fake)).json()
+    home, camp = body["tool_calls"]
+    assert "notice" in home["summary"] and "to confirm 1" in home["summary"]
+    assert "confirmed" in camp["summary"]

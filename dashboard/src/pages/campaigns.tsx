@@ -3,7 +3,7 @@ import { Link, useLocation } from "react-router"
 import { CartesianGrid, Scatter, ScatterChart, XAxis, YAxis, ZAxis } from "recharts"
 
 import { useFleetClock } from "@/components/app-shell"
-import { ApiError, Mono, PageHeader, PageSkeleton, StatusBadge } from "@/components/status"
+import { ApiError, KindBadge, Mono, PageHeader, PageSkeleton, StatusBadge } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, type ChartConfig } from "@/components/ui/chart"
@@ -19,6 +19,7 @@ const WINDOWS = ["6", "24", "72"]
 const timelineConfig = {
   twin_detected: { label: "Evil twin", color: "var(--signal)" },
   downgrade_attempt: { label: "Downgrade attempt", color: "var(--critical)" },
+  notice: { label: "Same-name network (to confirm)", color: "var(--muted-foreground)" },
 } satisfies ChartConfig
 
 /** This page's one animated moment: a slow pulse on campaigns that are still active. */
@@ -45,8 +46,16 @@ function CampaignTimeline({ campaign }: { campaign: Campaign }) {
   const pad = Math.max(5 * 60_000, (last - first) * 0.06)
   const series = (type: string) =>
     (inc.data?.incidents ?? [])
-      .filter((i) => i.type === type && homes.includes(i.home_id))
-      .map((i) => ({ t: new Date(i.ts).getTime(), home: i.home_id, score: i.score, ts: i.ts, severity: i.severity }))
+      .filter((i) => (type === "notice" ? i.kind === "notice" : i.type === type && i.kind !== "notice"))
+      .filter((i) => homes.includes(i.home_id))
+      .map((i) => ({
+        t: new Date(i.ts).getTime(),
+        row: homes.indexOf(i.home_id),
+        home: i.home_id,
+        score: i.score,
+        ts: i.ts,
+        severity: i.severity,
+      }))
 
   return (
     <ChartContainer config={timelineConfig} className="aspect-auto w-full" style={{ height: 56 + homes.length * 30 }}>
@@ -61,12 +70,16 @@ function CampaignTimeline({ campaign }: { campaign: Campaign }) {
           axisLine={false}
           tickCount={7}
         />
+        {/* One row per home, in first-seen order. A numeric row index keeps the order fixed whatever
+            the mix of series (twins, downgrades, notices). */}
         <YAxis
-          type="category"
-          dataKey="home"
-          allowDuplicatedCategory={false}
-          ticks={homes}
-          domain={homes}
+          type="number"
+          dataKey="row"
+          reversed
+          domain={[-0.5, homes.length - 0.5]}
+          ticks={homes.map((_, k) => k)}
+          interval={0}
+          tickFormatter={(k: number) => homes[k] ?? ""}
           width={76}
           tickLine={false}
           axisLine={false}
@@ -89,6 +102,9 @@ function CampaignTimeline({ campaign }: { campaign: Campaign }) {
           }}
         />
         <Scatter name="twin_detected" data={series("twin_detected")} fill="var(--color-twin_detected)" isAnimationActive={false} />
+        {campaign.notice_events ? (
+          <Scatter name="notice" data={series("notice")} fill="var(--color-notice)" shape="square" isAnimationActive={false} />
+        ) : null}
         <Scatter
           name="downgrade_attempt"
           data={series("downgrade_attempt")}
@@ -102,13 +118,23 @@ function CampaignTimeline({ campaign }: { campaign: Campaign }) {
   )
 }
 
+/** "7 evil twin, 2 downgrade attempt, 2 same-name notice": notices are not counted as evil twins. */
+function eventMix(c: Campaign): string {
+  const parts = Object.entries(c.event_types)
+    .map(([t, n]) => [t, t === "twin_detected" ? n - c.notice_events : n] as const)
+    .filter(([, n]) => n > 0)
+    .map(([t, n]) => `${n} ${TYPE_LABEL[t].toLowerCase()}`)
+  if (c.notice_events) parts.push(`${c.notice_events} same-name notice${c.notice_events > 1 ? "s" : ""}`)
+  return parts.join(", ")
+}
+
 function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean }) {
   const clock = useFleetClock()
   return (
     <Card id={c.campaign_id} className={cn("scroll-mt-16", highlighted && "ring-2 ring-signal")}>
       <CardHeader className="border-b">
         <CardTitle className="flex items-center gap-2">
-          {c.active ? <LiveDot /> : null}
+          {c.active && c.confirmed ? <LiveDot /> : null}
           <span>Transmitter</span>
           <Mono className="text-sm">{c.attacker_fp}</Mono>
           <span className="text-muted-foreground">seen by {c.home_count} homes</span>
@@ -122,12 +148,17 @@ function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean })
           </span>
           <span>Last seen {ago(c.last_seen, clock)}</span>
           <span>
-            {c.event_count} events:{" "}
-            {Object.entries(c.event_types)
-              .map(([t, n]) => `${n} ${TYPE_LABEL[t].toLowerCase()}`)
-              .join(", ")}
+            {c.event_count} events: {eventMix(c)}
           </span>
           <span>Advertised {c.advertised_security.join(", ")}</span>
+          {c.distinct_ssids > 1 ? <span>{c.distinct_ssids} different network names</span> : null}
+          {c.confirmed ? (
+            c.notice_events ? (
+              <span>{c.notice_events} same-name notices in homes it has not attacked</span>
+            ) : null
+          ) : (
+            <span>Every sighting is a notice: no alarm or warning yet</span>
+          )}
         </CardDescription>
         <CardAction className="flex items-center gap-2">
           {c.buildings.map((b) => (
@@ -136,8 +167,9 @@ function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean })
             </Badge>
           ))}
           {c.homes_without_building ? <Badge variant="outline">{c.homes_without_building} stand-alone</Badge> : null}
-          <StatusBadge status={c.max_severity} />
-          <Badge variant={c.active ? "critical" : "secondary"}>{c.active ? "Active" : "Ended"}</Badge>
+          {c.confirmed ? <Badge variant="critical">Confirmed</Badge> : <Badge variant="notice">Unconfirmed: to confirm</Badge>}
+          {c.confirmed ? <StatusBadge status={c.max_severity} /> : null}
+          <Badge variant={c.active ? (c.confirmed ? "critical" : "outline") : "secondary"}>{c.active ? "Active" : "Ended"}</Badge>
         </CardAction>
       </CardHeader>
       <CardContent className="grid grid-cols-12 gap-6">
@@ -154,7 +186,7 @@ function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean })
                 <TableHead>First seen</TableHead>
                 <TableHead className="text-right">Events</TableHead>
                 <TableHead>Kind</TableHead>
-                <TableHead>SSID copied</TableHead>
+                <TableHead>SSID shown</TableHead>
                 <TableHead>Heard by</TableHead>
                 <TableHead className="text-right">Max score</TableHead>
                 <TableHead>Severity</TableHead>
@@ -173,11 +205,14 @@ function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean })
                   <TableCell className="text-right font-mono">{h.events}</TableCell>
                   <TableCell>
                     <div className="flex flex-wrap gap-1">
-                      {h.types.map((t) => (
-                        <Badge key={t} variant={t === "downgrade_attempt" ? "critical" : "info"}>
-                          {TYPE_LABEL[t]}
-                        </Badge>
-                      ))}
+                      {h.notice_only
+                        ? null
+                        : h.types.map((t) => (
+                            <Badge key={t} variant={t === "downgrade_attempt" ? "critical" : "info"}>
+                              {TYPE_LABEL[t]}
+                            </Badge>
+                          ))}
+                      {h.notice_events ? <Badge variant="notice">Same-name network{h.notice_events > 1 ? ` ×${h.notice_events}` : ""}</Badge> : null}
                       {h.bssid_cloned ? <Badge variant="outline">BSSID cloned</Badge> : null}
                     </div>
                   </TableCell>
@@ -185,7 +220,7 @@ function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean })
                   <TableCell className="font-mono text-muted-foreground">{h.witnesses_heard.join(", ")}</TableCell>
                   <TableCell className="text-right font-mono">{pct(h.max_score)}</TableCell>
                   <TableCell>
-                    <StatusBadge status={h.max_severity} />
+                    {h.notice_only ? <KindBadge kind="notice" /> : <StatusBadge status={h.max_severity} />}
                   </TableCell>
                 </TableRow>
               ))}
@@ -211,7 +246,7 @@ export function CampaignsPage() {
     <div className="flex flex-col gap-4">
       <PageHeader
         title="Campaigns"
-        description="Homes that saw the same transmitter. One radio fingerprint seen by two or more homes, with consecutive sightings no more than the window apart, is one campaign."
+        description="Homes that saw the same transmitter. One radio fingerprint seen by two or more homes, with consecutive sightings no more than the window apart, is one campaign. A campaign is confirmed once any home raised an alarm or warning; one made only of same-name notices is unconfirmed."
       >
         <div className="flex items-center gap-2">
           <span className="text-xs text-muted-foreground">Window</span>
@@ -254,6 +289,14 @@ export function CampaignsPage() {
             </span>
             <span>
               <span className="font-mono text-foreground">{data.data.campaigns.filter((c) => c.active).length}</span> active
+            </span>
+            <span>
+              <span className="font-mono text-foreground">{data.data.campaigns.filter((c) => c.confirmed).length}</span>{" "}
+              confirmed
+            </span>
+            <span>
+              <span className="font-mono text-foreground">{data.data.campaigns.filter((c) => !c.confirmed).length}</span>{" "}
+              unconfirmed (notices only)
             </span>
             <span>
               <span className="font-mono text-foreground">

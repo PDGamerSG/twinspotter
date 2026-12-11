@@ -4,12 +4,13 @@ import { Link, useNavigate } from "react-router"
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "recharts"
 
 import { useFleetClock } from "@/components/app-shell"
-import { ApiError, Mono, PageHeader, PageSkeleton, StatusBadge } from "@/components/status"
+import { ApiError, KindBadge, Mono, PageHeader, PageSkeleton, StatusBadge } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { Progress } from "@/components/ui/progress"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   useApi,
   type CampaignList,
@@ -17,10 +18,16 @@ import {
   type FleetSummary,
   type HomeRow,
   type Incident,
+  type IncidentKind,
 } from "@/lib/api"
-import { CAP_LABEL, TYPE_LABEL, ago, fmtTime, pct } from "@/lib/format"
+import { CAP_LABEL, STATUS_ORDER, ago, fmtTime, incidentLabel, pct } from "@/lib/format"
 
-const STATUS_ORDER = { critical: 0, warning: 1, info: 2, ok: 3 } as const
+const KIND_FILTERS: { value: "all" | IncidentKind; label: string }[] = [
+  { value: "all", label: "All" },
+  { value: "alarm", label: "Alarms" },
+  { value: "warning", label: "Warnings" },
+  { value: "notice", label: "To confirm" },
+]
 
 /** The page's one animated moment: headline figures count up once when the data arrives. */
 function Kpi({
@@ -34,7 +41,7 @@ function Kpi({
   value: number
   of?: number
   hint?: React.ReactNode
-  tone?: "critical" | "ok"
+  tone?: "critical" | "ok" | "notice"
 }) {
   const [shown, setShown] = React.useState(0)
   React.useEffect(() => {
@@ -42,7 +49,7 @@ function Kpi({
     return () => cancelAnimationFrame(id)
   }, [value])
   return (
-    <Card size="sm">
+    <Card size="sm" className={tone === "notice" ? "ring-0 border border-dashed border-muted-foreground/40" : undefined}>
       <CardHeader>
         <CardDescription className="uppercase tracking-wide text-[0.625rem]">{label}</CardDescription>
       </CardHeader>
@@ -175,13 +182,17 @@ function HomesTable({ homes, clock }: { homes: HomeRow[]; clock: string | null }
     (a, b) =>
       STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
       b.open_incidents - a.open_incidents ||
+      b.open_notices - a.open_notices ||
       (a.readiness_score ?? 101) - (b.readiness_score ?? 101)
   )
   return (
     <Card className="col-span-8">
       <CardHeader>
         <CardTitle>Homes</CardTitle>
-        <CardDescription>Sorted by status, then open incidents, then readiness. Select a row to open the home.</CardDescription>
+        <CardDescription>
+          Sorted by status, then open incidents, then readiness. "To confirm" is a new network with the home's name and no
+          sign of harm, not an attack. Select a row to open the home.
+        </CardDescription>
       </CardHeader>
       <CardContent>
         <Table>
@@ -191,6 +202,7 @@ function HomesTable({ homes, clock }: { homes: HomeRow[]; clock: string | null }
               <TableHead>Building</TableHead>
               <TableHead>Status</TableHead>
               <TableHead className="text-right">Open incidents</TableHead>
+              <TableHead className="text-right">To confirm</TableHead>
               <TableHead className="w-40">Readiness</TableHead>
               <TableHead>Mode</TableHead>
               <TableHead className="text-right">Witnesses</TableHead>
@@ -215,6 +227,7 @@ function HomesTable({ homes, clock }: { homes: HomeRow[]; clock: string | null }
                   {h.protected ? <StatusBadge status={h.status} /> : <Badge variant="outline">Silent</Badge>}
                 </TableCell>
                 <TableCell className="text-right font-mono">{h.open_incidents || "—"}</TableCell>
+                <TableCell className="text-right font-mono">{h.open_notices || "—"}</TableCell>
                 <TableCell>
                   {h.readiness_score === null ? (
                     <span className="text-muted-foreground">No report</span>
@@ -242,18 +255,43 @@ function HomesTable({ homes, clock }: { homes: HomeRow[]; clock: string | null }
   )
 }
 
-function RecentIncidents({ incidents }: { incidents: Incident[] }) {
+function RecentIncidents() {
+  const [kind, setKind] = React.useState<"all" | IncidentKind>("all")
+  const data = useApi<{ count: number; incidents: Incident[] }>(
+    `/v1/incidents?limit=10${kind === "all" ? "" : `&kind=${kind}`}`
+  )
+  const incidents = data.data?.incidents
   return (
     <Card className="col-span-4">
       <CardHeader>
         <CardTitle>Latest incidents</CardTitle>
-        <CardDescription>Evil twins and downgrade attempts, newest first.</CardDescription>
+        <CardDescription>Alarms, warnings and same-name networks to confirm, newest first.</CardDescription>
         <CardAction>
-          <Badge variant="outline">{incidents.length}</Badge>
+          <Badge variant="outline">{incidents?.length ?? "…"}</Badge>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col">
-        {incidents.map((i) => (
+        <ToggleGroup
+          variant="outline"
+          size="sm"
+          spacing={0}
+          value={[kind]}
+          onValueChange={(v) => v[0] && setKind(v[0] as "all" | IncidentKind)}
+          aria-label="Filter incidents by kind"
+          className="mb-2"
+        >
+          {KIND_FILTERS.map((f) => (
+            <ToggleGroupItem key={f.value} value={f.value}>
+              {f.label}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        {data.error ? (
+          <span className="py-2 text-critical">{data.error.message}</span>
+        ) : incidents && incidents.length === 0 ? (
+          <span className="py-2 text-muted-foreground">No incidents of this kind.</span>
+        ) : null}
+        {(incidents ?? []).map((i) => (
           <Link
             key={i.event_id}
             to={`/homes/${i.home_id}?event=${i.event_id}`}
@@ -261,9 +299,12 @@ function RecentIncidents({ incidents }: { incidents: Incident[] }) {
           >
             <span className="font-mono text-muted-foreground">{fmtTime(i.ts)}</span>
             <span className="truncate">
-              <span className="font-medium">{TYPE_LABEL[i.type]}</span> <Mono className="text-muted-foreground">{i.home_id}</Mono>
+              <span className="font-medium">{incidentLabel(i)}</span> <Mono className="text-muted-foreground">{i.home_id}</Mono>
             </span>
-            <StatusBadge status={i.severity} />
+            <span className="flex items-center gap-1">
+              {i.escalated ? <Badge variant="critical">Escalated</Badge> : null}
+              <KindBadge kind={i.kind} />
+            </span>
             <span />
             <span className="truncate text-[0.6875rem] text-muted-foreground">
               "{i.ssid}" · score {pct(i.score)} · heard by {i.witnesses_heard.length}/{i.witnesses_total} · <Mono>{i.attacker_fp}</Mono>
@@ -281,14 +322,13 @@ export function FleetPage() {
   const summary = useApi<FleetSummary>("/v1/fleet/summary")
   const readiness = useApi<FleetReadiness>("/v1/fleet/readiness")
   const homes = useApi<{ homes: HomeRow[] }>("/v1/homes")
-  const incidents = useApi<{ incidents: Incident[] }>("/v1/incidents?limit=10")
   const campaigns = useApi<CampaignList>("/v1/fleet/campaigns")
 
-  const error = summary.error ?? readiness.error ?? homes.error ?? incidents.error ?? campaigns.error
+  const error = summary.error ?? readiness.error ?? homes.error ?? campaigns.error
   if (error) return <ApiError error={error} />
-  if (!summary.data || !readiness.data || !homes.data || !incidents.data || !campaigns.data) return <PageSkeleton />
+  if (!summary.data || !readiness.data || !homes.data || !campaigns.data) return <PageSkeleton />
   const s = summary.data
-  const active = campaigns.data.campaigns.filter((c) => c.active)
+  const active = campaigns.data.campaigns.filter((c) => c.active && c.confirmed)
 
   return (
     <div className="flex flex-col gap-4">
@@ -296,7 +336,7 @@ export function FleetPage() {
         title="Fleet overview"
         description={`${s.homes_total} homes in ${s.buildings} buildings and stand-alone, ${s.events_total} events received.`}
       />
-      <div className="grid grid-cols-5 gap-4">
+      <div className="grid grid-cols-6 gap-4">
         <Kpi
           label="Homes protected"
           value={s.homes_protected}
@@ -307,21 +347,30 @@ export function FleetPage() {
           label="Open incidents"
           value={s.open_incidents}
           tone="critical"
-          hint={`${s.open_critical} critical, ${s.open_warning} warning, in ${s.homes_with_open_incidents} homes`}
+          hint={`Alarms and warnings: ${s.open_critical} critical, ${s.open_warning} warning, in ${s.homes_with_open_incidents} homes`}
+        />
+        <Kpi
+          label="To confirm"
+          value={s.open_notices}
+          tone="notice"
+          hint={`New same-name networks in ${s.homes_to_confirm} homes. Not attacks: ask whether they are neighbours'.`}
         />
         <Kpi
           label="Active campaigns"
           value={s.active_campaigns}
           tone="critical"
           hint={
-            active.length ? (
-              <Link to="/campaigns" className="hover:underline">
-                {active[0].home_count} homes in {active[0].buildings.join(", ") || "no building"} share{" "}
-                <Mono>{active[0].attacker_fp}</Mono>
-              </Link>
-            ) : (
-              `${s.campaigns_total} campaigns on record`
-            )
+            <>
+              {active.length ? (
+                <Link to="/campaigns" className="hover:underline">
+                  {active[0].home_count} homes in {active[0].buildings.join(", ") || "no building"} share{" "}
+                  <Mono>{active[0].attacker_fp}</Mono>.
+                </Link>
+              ) : (
+                `${s.campaigns_total} campaigns on record.`
+              )}
+              {s.active_unconfirmed_campaigns ? ` ${s.active_unconfirmed_campaigns} more unconfirmed (notices only).` : null}
+            </>
           }
         />
         <Kpi
@@ -343,7 +392,7 @@ export function FleetPage() {
       </div>
       <div className="grid grid-cols-12 items-start gap-4">
         <HomesTable homes={homes.data.homes} clock={clock} />
-        <RecentIncidents incidents={incidents.data.incidents} />
+        <RecentIncidents />
       </div>
     </div>
   )

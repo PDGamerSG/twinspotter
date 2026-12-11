@@ -3,15 +3,25 @@
 Operator dashboard for an ISP network-operations team. It reads everything from the
 Fleet API (`../cloud`) and has three views:
 
-- **Fleet** (`/fleet`): homes protected, open incidents, active campaigns, homes ready
+- **Fleet** (`/fleet`): homes protected, open incidents (alarms and warnings), notices to
+  confirm, active campaigns (confirmed only, with the count of unconfirmed ones), homes ready
   for WPA3-only, median readiness, the readiness distribution, the ranked device models
-  that block WPA3-only, every home, and the latest incidents.
-- **Home** (`/homes/:homeId`): incident timeline; for the selected incident, which
-  witness heard the transmitter and which did not, and each check's observed value
-  against the learned profile; the plain-language explanation with an English / Hindi /
-  Tamil switch; the device readiness table; the migration plan.
+  that block WPA3-only, every home (with a "To confirm" column), and the latest incidents
+  with an All / Alarms / Warnings / To confirm filter (`/v1/incidents?kind=`).
+- **Home** (`/homes/:homeId`): incident timeline with a kind badge per event (alarm,
+  warning, or "To confirm" for a notice; an escalated notice is marked); for the selected
+  incident, which witness heard the transmitter and which did not, and each check's
+  observed value against the learned profile; the plain-language explanation with an
+  English / Hindi / Tamil switch and a note for each newer check; the device readiness
+  table; the migration plan, whose last step can be "Turn on Transition Disable".
 - **Campaigns** (`/campaigns`): homes that saw the same transmitter, with a per-home
-  timeline and a 6 h / 24 h / 72 h correlation window switch.
+  timeline (notices drawn as grey squares) and a 6 h / 24 h / 72 h correlation window
+  switch. Each campaign is marked confirmed (an alarm or warning in some home) or
+  unconfirmed (notices only); homes that only saw notices are marked "To confirm".
+
+A **notice** is a new network with a home's name and a BSSID that is not the home's, with
+no sign of harm (see `../cloud/README.md`, "Notices and alarms"). It is never shown in the
+alarm colour: "To confirm" uses a dashed neutral badge.
 
 Two optional features follow what the API reports, so the dashboard needs no settings of
 its own:

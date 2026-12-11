@@ -4,7 +4,7 @@ import { CheckmarkCircle02Icon, MinusSignIcon, Wifi01Icon, WifiError01Icon } fro
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router"
 
 import { useFleetClock } from "@/components/app-shell"
-import { ApiError, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
+import { ApiError, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -26,10 +26,8 @@ import {
   type Incident,
   type Lang,
 } from "@/lib/api"
-import { ACTION_LABEL, CAP_LABEL, CHECK_LABEL, TYPE_LABEL, ago, fmtTime, fmtTimeSec, pct } from "@/lib/format"
+import { ACTION_LABEL, CAP_LABEL, CHECK_LABEL, STATUS_ORDER, ago, fmtTime, fmtTimeSec, incidentLabel, pct } from "@/lib/format"
 import { cn } from "@/lib/utils"
-
-const STATUS_ORDER = { critical: 0, warning: 1, info: 2, ok: 3 } as const
 const LANGS: { value: Lang; label: string }[] = [
   { value: "en", label: "English" },
   { value: "hi", label: "हिन्दी" },
@@ -41,7 +39,10 @@ export function HomeIndex() {
   if (homes.error) return <ApiError error={homes.error} />
   if (!homes.data) return <PageSkeleton />
   const first = [...homes.data.homes].sort(
-    (a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || b.open_incidents - a.open_incidents
+    (a, b) =>
+      STATUS_ORDER[a.status] - STATUS_ORDER[b.status] ||
+      b.open_incidents - a.open_incidents ||
+      b.open_notices - a.open_notices
   )[0]
   return first ? <Navigate to={`/homes/${first.home_id}`} replace /> : <Navigate to="/fleet" replace />
 }
@@ -81,6 +82,9 @@ function Stat({ label, children }: { label: string; children: React.ReactNode })
 function HomeHeader({ home }: { home: HomeDetail }) {
   const clock = useFleetClock()
   const hb = home.heartbeat
+  // A home that only saw notices from a transmitter is linked, not attacked, unless that campaign is confirmed.
+  const onlyNotices = home.incidents.every((i) => i.kind === "notice")
+  const campaignVariant = onlyNotices && !home.notice_in_confirmed_campaign ? "notice" : "critical"
   return (
     <Card size="sm">
       <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-3">
@@ -90,7 +94,13 @@ function HomeHeader({ home }: { home: HomeDetail }) {
         </div>
         <Stat label="Building">{home.building_id ?? "stand-alone"}</Stat>
         <Stat label="Open / all incidents">
-          {home.open_incidents} / {home.incident_count}
+          {home.open_incidents} / {home.incident_count - home.notice_count}
+        </Stat>
+        <Stat label="To confirm">
+          {home.open_notices}
+          {home.notice_count > home.open_notices ? (
+            <span className="text-muted-foreground"> ({home.notice_count} in all)</span>
+          ) : null}
         </Stat>
         <Stat label="Witnesses online">
           {hb ? `${hb.witnesses_online}${home.witnesses_total ? ` of ${home.witnesses_total}` : ""}` : "—"}
@@ -100,8 +110,9 @@ function HomeHeader({ home }: { home: HomeDetail }) {
         <Stat label="Last report">{ago(home.last_seen, clock)}</Stat>
         <div className="ml-auto flex items-center gap-2">
           {home.campaign_ids.map((c) => (
-            <Badge key={c} variant="critical" render={<Link to={`/campaigns#${c}`} />}>
-              Part of campaign <span className="font-mono">{c}</span>
+            <Badge key={c} variant={campaignVariant} render={<Link to={`/campaigns#${c}`} />}>
+              {campaignVariant === "notice" ? "Same transmitter as campaign" : "Part of campaign"}{" "}
+              <span className="font-mono">{c}</span>
             </Badge>
           ))}
         </div>
@@ -142,15 +153,22 @@ function IncidentTimeline({
               <span
                 className={cn(
                   "mt-1 size-2.5 rounded-full ring-2 ring-background",
-                  i.severity === "critical" ? "bg-critical" : i.severity === "warning" ? "bg-warning" : "bg-signal"
+                  i.kind === "alarm"
+                    ? "bg-critical"
+                    : i.kind === "warning"
+                      ? "bg-warning"
+                      : i.kind === "notice"
+                        ? "border border-dashed border-muted-foreground bg-background"
+                        : "bg-signal"
                 )}
               />
               {idx < incidents.length - 1 ? <span className="absolute top-4 bottom-[-0.75rem] w-px bg-border" /> : null}
             </span>
             <span className="flex min-w-0 flex-col gap-1">
               <span className="flex items-center gap-2">
-                <span className="font-medium">{TYPE_LABEL[i.type]}</span>
-                <StatusBadge status={i.severity} />
+                <span className="font-medium">{incidentLabel(i)}</span>
+                <KindBadge kind={i.kind} />
+                {i.escalated ? <Badge variant="critical">Escalated to alarm</Badge> : null}
                 <span className="ml-auto font-mono text-muted-foreground">score {pct(i.score)}</span>
               </span>
               <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.6875rem] text-muted-foreground">
@@ -205,7 +223,7 @@ function WitnessRoster({ incident, known }: { incident: Incident; known: string[
   )
 }
 
-function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
+function EvidenceTable({ evidence, notice }: { evidence: Evidence[]; notice: boolean }) {
   const byWitness = evidence.reduce<Record<string, Evidence[]>>((acc, e) => {
     ;(acc[e.witness_id] ??= []).push(e)
     return acc
@@ -232,7 +250,9 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
                   <Mono className="text-[0.625rem] text-muted-foreground">{e.check}</Mono>
                 </div>
               </TableCell>
-              <TableCell className="align-top font-mono whitespace-normal text-critical">{e.observed}</TableCell>
+              <TableCell className={cn("align-top font-mono whitespace-normal", notice ? "text-foreground" : "text-critical")}>
+                {e.observed}
+              </TableCell>
               <TableCell className="align-top font-mono whitespace-normal text-muted-foreground">{e.expected}</TableCell>
               <TableCell className="align-top">
                 <div className="flex items-center gap-2">
@@ -324,7 +344,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
             ) : null}
             <div className="flex items-center gap-2">
               <span className="text-base font-semibold">{e.title}</span>
-              <StatusBadge status={e.severity} />
+              {e.kind ? <KindBadge kind={e.kind} /> : <StatusBadge status={e.severity} />}
               {e.source === "machine_translation" ? (
                 <Badge variant="outline" lang="en">
                   Machine translated
@@ -342,7 +362,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
               </ol>
             ) : null}
             <Section heading="How urgent">
-              <span className={e.severity === "critical" ? "font-semibold text-critical" : "font-medium"}>{e.urgency}</span>
+              <span className={e.kind === "alarm" ? "font-semibold text-critical" : "font-medium"}>{e.urgency}</span>
             </Section>
             {e.evidence.length ? (
               <Section heading="Evidence">
@@ -350,6 +370,17 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
                   {e.evidence.map((line) => (
                     <li key={line} className="border-l-2 border-signal/50 pl-2">
                       {line}
+                    </li>
+                  ))}
+                </ul>
+              </Section>
+            ) : null}
+            {e.check_notes?.length ? (
+              <Section heading="About these checks">
+                <ul className="flex flex-col gap-1">
+                  {e.check_notes.map((note) => (
+                    <li key={note} className="border-l-2 border-muted-foreground/30 pl-2 text-muted-foreground">
+                      {note}
                     </li>
                   ))}
                 </ul>
@@ -462,7 +493,10 @@ function PlanCard({ home, onExplain }: { home: HomeDetail; onExplain: (id: strin
     <Card className="col-span-4 self-start">
       <CardHeader>
         <CardTitle>Migration plan</CardTitle>
-        <CardDescription>Ordered steps to reach WPA3-only, from the gateway's readiness report.</CardDescription>
+        <CardDescription>
+          Ordered steps to reach WPA3-only, from the gateway's readiness report. Transition Disable comes last: once every
+          device supports WPA3, devices then refuse a WPA2 copy of the network.
+        </CardDescription>
         <CardAction>
           <Button size="sm" variant="outline" onClick={() => onExplain(rep.event_id)}>
             Explain plan
@@ -522,7 +556,7 @@ export function HomePage() {
     explainId && explainId === h.readiness?.event_id
       ? "Showing the readiness report."
       : selectedIncident && explainId === selectedIncident.event_id
-        ? `Showing the ${TYPE_LABEL[selectedIncident.type].toLowerCase()} of ${fmtTime(selectedIncident.ts)} UTC.`
+        ? `Showing the ${incidentLabel(selectedIncident).toLowerCase()} of ${fmtTime(selectedIncident.ts)} UTC.`
         : ""
 
   return (
@@ -533,7 +567,10 @@ export function HomePage() {
           <Card>
             <CardHeader>
               <CardTitle>Incident timeline</CardTitle>
-              <CardDescription>Evil twins and downgrade attempts seen in this home, newest first. Select one to see its evidence.</CardDescription>
+              <CardDescription>
+                Evil twins, downgrade attempts and same-name networks to confirm, newest first. A notice ("To confirm") is a new
+                network with this home's name and no sign of harm. Select one to see its evidence.
+              </CardDescription>
               <CardAction>
                 <Badge variant="outline">{h.incidents.length}</Badge>
               </CardAction>
@@ -558,11 +595,16 @@ export function HomePage() {
                 <CardDescription>
                   Each witness compares what it heard with the profile it learned for this home. Transmitter fingerprint{" "}
                   <Mono>{selectedIncident.attacker_fp}</Mono>, decision score {pct(selectedIncident.score)}.
+                  {selectedIncident.kind === "notice"
+                    ? selectedIncident.escalated
+                      ? " This notice escalated: the same BSSID later raised an alarm in this home."
+                      : " This is a notice: no evidence of harm (spoofed disconnects, captured clients, copied beacons) yet."
+                    : null}
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-3">
                 <WitnessRoster incident={selectedIncident} known={h.witnesses_seen} />
-                <EvidenceTable evidence={selectedIncident.evidence} />
+                <EvidenceTable evidence={selectedIncident.evidence} notice={selectedIncident.kind === "notice"} />
               </CardContent>
             </Card>
           ) : null}

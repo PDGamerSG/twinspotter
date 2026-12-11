@@ -4,14 +4,23 @@ import { Alert02Icon } from "@hugeicons/core-free-icons"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
-import type { HomeStatus, Severity, Verdict } from "@/lib/api"
-import { STATUS_LABEL, VERDICT_LABEL, severityVariant, verdictVariant } from "@/lib/format"
+import type { HomeStatus, IncidentKind, Severity, Verdict } from "@/lib/api"
+import { KIND_LABEL, STATUS_LABEL, VERDICT_LABEL, kindVariant, severityVariant, verdictVariant } from "@/lib/format"
 import { cn } from "@/lib/utils"
 
 export function StatusBadge({ status, className }: { status: Severity | HomeStatus; className?: string }) {
   return (
     <Badge variant={severityVariant(status)} className={className}>
       {STATUS_LABEL[status]}
+    </Badge>
+  )
+}
+
+/** Alarm, warning or "To confirm" (a notice). A notice is a question, not an attack, so it never uses the alarm colour. */
+export function KindBadge({ kind, className }: { kind: IncidentKind; className?: string }) {
+  return (
+    <Badge variant={kindVariant(kind)} className={className}>
+      {KIND_LABEL[kind]}
     </Badge>
   )
 }

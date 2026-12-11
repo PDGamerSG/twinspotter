@@ -22,8 +22,43 @@ BUCKETS = [(0, 19), (20, 39), (40, 59), (60, 79), (80, 100)]
 CAP_NAMES = ["pmf_capable", "pmf_required", "sae", "sae_ext_key", "h2e", "gcmp256", "beacon_protection", "mlo"]
 
 
+KINDS = ("alarm", "warning", "notice", "info")
+# Home status order: a notice (a same-name network to confirm) ranks below a real warning.
+STATUS_RANK = {"ok": 0, "info": 1, "notice": 2, "warning": 3, "critical": 4}
+
+
 class NotFound(KeyError):
     pass
+
+
+def incident_kind(ev: dict[str, Any]) -> str:
+    """How the fleet reads a twin or downgrade event.
+
+    - `alarm`: severity critical. There is evidence of an attack.
+    - `notice`: a `twin_detected` event with severity warning whose BSSID is not one of the home's
+      own (`bssid_cloned` false). A new network with the home's name appeared; it may be a
+      neighbour. It is a question for the operator or household to confirm, not an attack.
+    - `warning`: any other warning, for example a copy of the home's own BSSID.
+    - `info`: severity info.
+    """
+    sev = ev.get("severity")
+    if sev == "critical":
+        return "alarm"
+    if sev == "info":
+        return "info"
+    if ev.get("type") == "twin_detected" and not ev.get("bssid_cloned"):
+        return "notice"
+    return "warning"
+
+
+# SQL for each kind, on the events table (bssid_cloned is read from the stored body).
+_NOT_CLONED = "COALESCE(json_extract(body, '$.bssid_cloned'), 0) = 0"
+_KIND_SQL = {
+    "alarm": "severity = 'critical'",
+    "info": "severity = 'info'",
+    "notice": f"(severity = 'warning' AND type = 'twin_detected' AND {_NOT_CLONED})",
+    "warning": f"(severity = 'warning' AND NOT (type = 'twin_detected' AND {_NOT_CLONED}))",
+}
 
 
 def _epoch(ts: str) -> float:
@@ -71,8 +106,11 @@ class Queries:
         attacker_fp: str | None = None,
         since: str | None = None,
         until: str | None = None,
+        kind: str | None = None,
         limit: int = 500,
     ) -> list[dict[str, Any]]:
+        """Incidents, newest first. Each carries `kind` (see `incident_kind`) and `escalated`: true for
+        a notice whose BSSID later raised an alarm in the same home."""
         where = ["type IN (?, ?)"]
         params: list[Any] = list(INCIDENT_TYPES)
         if home_id:
@@ -100,9 +138,35 @@ class Queries:
         if until:
             where.append("ts_epoch <= ?")
             params.append(_epoch(until))
+        if kind:
+            if kind not in _KIND_SQL:
+                raise ValueError(f"kind must be one of {', '.join(KINDS)}")
+            where.append(_KIND_SQL[kind])
         sql = f"SELECT body, ts FROM events WHERE {' AND '.join(where)} ORDER BY ts_epoch DESC, event_id DESC LIMIT ?"
         params.append(limit)
-        return self.store.query(sql, params)
+        return self._annotate(self.store.query(sql, params))
+
+    def _alarm_index(self) -> dict[tuple[str, str], float]:
+        """Latest alarm time per (home, subject BSSID)."""
+        rows = self.store.rows(
+            "SELECT home_id, json_extract(body, '$.subject_bssid') AS bssid, MAX(ts_epoch) AS last FROM events "
+            "WHERE type IN (?, ?) AND severity = 'critical' GROUP BY home_id, bssid",
+            INCIDENT_TYPES,
+        )
+        return {(r["home_id"], (r["bssid"] or "").lower()): r["last"] for r in rows}
+
+    def _annotate(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        alarms: dict[tuple[str, str], float] | None = None
+        for ev in rows:
+            ev["kind"] = incident_kind(ev)
+            escalated = False
+            if ev["kind"] == "notice":
+                if alarms is None:
+                    alarms = self._alarm_index()
+                last = alarms.get((ev["home_id"], ev["subject_bssid"].lower()))
+                escalated = last is not None and last >= _epoch(ev["ts"])
+            ev["escalated"] = escalated
+        return rows
 
     # ---- campaigns ---------------------------------------------------------------------
 
@@ -116,9 +180,11 @@ class Queries:
         """Group incidents by attacker fingerprint. Consecutive sightings of one fingerprint that are no
         more than `window_hours` apart belong to one cluster. A cluster seen by `min_homes` or more homes
         is a campaign. Any such cluster contains two homes whose sightings are inside the window."""
-        rows = self.store.query(
-            "SELECT body, ts FROM events WHERE type IN (?, ?) ORDER BY attacker_fp, ts_epoch, event_id",
-            INCIDENT_TYPES,
+        rows = self._annotate(
+            self.store.query(
+                "SELECT body, ts FROM events WHERE type IN (?, ?) ORDER BY attacker_fp, ts_epoch, event_id",
+                INCIDENT_TYPES,
+            )
         )
         window = window_hours * 3600
         clusters: list[list[dict[str, Any]]] = []
@@ -151,6 +217,7 @@ class Queries:
             per_home[e["home_id"]].append(e)
         homes = []
         for hid, evs in per_home.items():
+            notices = sum(1 for e in evs if e["kind"] == "notice")
             homes.append(
                 {
                     "home_id": hid,
@@ -165,6 +232,8 @@ class Queries:
                     "ssids": sorted({e["ssid"] for e in evs}),
                     "bssid_cloned": any(e["bssid_cloned"] for e in evs),
                     "witnesses_heard": sorted({w for e in evs for w in e["witnesses_heard"]}),
+                    "notice_events": notices,
+                    "notice_only": notices == len(evs),
                 }
             )
         homes.sort(key=lambda h: (_epoch(h["first_seen"]), h["home_id"]))
@@ -190,6 +259,11 @@ class Queries:
             "max_score": max(e["score"] for e in cl),
             "subject_bssids": sorted({e["subject_bssid"] for e in cl}),
             "advertised_security": sorted({e["advertised_security"] for e in cl}),
+            "distinct_ssids": len({e["ssid"] for e in cl}),
+            "notice_events": sum(1 for e in cl if e["kind"] == "notice"),
+            # Confirmed: at least one alarm or warning. A campaign made only of notices is one
+            # transmitter showing other homes' network names, with no sign of harm yet.
+            "confirmed": any(e["kind"] in ("alarm", "warning") for e in cl),
             "active": last >= active_since,
         }
 
@@ -310,14 +384,22 @@ class Queries:
         for e in incidents:
             by_home[e["home_id"]].append(e)
         camp_of: dict[str, list[str]] = defaultdict(list)
+        notice_in_confirmed: set[str] = set()
         for c in self.campaigns(now=now):
             for h in c["homes"]:
                 camp_of[h["home_id"]].append(c["campaign_id"])
+                if c["confirmed"] and h["notice_only"]:
+                    notice_in_confirmed.add(h["home_id"])
         out = []
         for row in self._home_index():
             hid = row["home_id"]
             inc = by_home.get(hid, [])
-            open_inc = [e for e in inc if _epoch(e["ts"]) >= open_since]
+            recent = [e for e in inc if _epoch(e["ts"]) >= open_since]
+            open_inc = [e for e in recent if e["kind"] != "notice"]
+            open_notices = [e for e in recent if e["kind"] == "notice" and not e["escalated"]]
+            status = _max_sev([e["severity"] for e in open_inc]) or "ok"
+            if open_notices and STATUS_RANK[status] < STATUS_RANK["notice"]:
+                status = "notice"
             rep = reports.get(hid)
             hb = beats.get(hid)
             out.append(
@@ -327,9 +409,12 @@ class Queries:
                     "last_seen": _fmt(row["last"]),
                     "events": row["n"],
                     "protected": row["last"] >= open_since,
-                    "status": _max_sev([e["severity"] for e in open_inc]) or "ok",
+                    "status": status,
                     "incident_count": len(inc),
                     "open_incidents": len(open_inc),
+                    "open_notices": len(open_notices),
+                    "notice_count": sum(1 for e in inc if e["kind"] == "notice"),
+                    "notice_in_confirmed_campaign": hid in notice_in_confirmed,
                     "last_incident": inc[0]["ts"] if inc else None,
                     "readiness_score": rep["home_score"] if rep else None,
                     "security_mode": rep["security_mode"] if rep else None,
@@ -377,7 +462,8 @@ class Queries:
     def summary(self, now: str | None = None) -> dict[str, Any]:
         homes = self.homes(now=now)
         open_since = self._open_since(now)
-        open_inc = [e for e in self.incidents(limit=1_000_000) if _epoch(e["ts"]) >= open_since]
+        recent = [e for e in self.incidents(limit=1_000_000) if _epoch(e["ts"]) >= open_since]
+        open_inc = [e for e in recent if e["kind"] != "notice"]
         camps = self.campaigns(now=now)
         rd = self.readiness(limit=0)
         return {
@@ -393,8 +479,11 @@ class Queries:
             "open_warning": sum(1 for e in open_inc if e["severity"] == "warning"),
             "homes_with_open_incidents": len({e["home_id"] for e in open_inc}),
             "open_by_type": {t: sum(1 for e in open_inc if e["type"] == t) for t in INCIDENT_TYPES},
+            "open_notices": sum(h["open_notices"] for h in homes),
+            "homes_to_confirm": sum(1 for h in homes if h["open_notices"]),
             "campaigns_total": len(camps),
-            "active_campaigns": sum(1 for c in camps if c["active"]),
+            "active_campaigns": sum(1 for c in camps if c["active"] and c["confirmed"]),
+            "active_unconfirmed_campaigns": sum(1 for c in camps if c["active"] and not c["confirmed"]),
             "homes_with_report": rd["homes_with_report"],
             "median_readiness": rd["median_score"],
             "homes_ready_for_wpa3_only": rd["homes_ready_for_wpa3_only"],

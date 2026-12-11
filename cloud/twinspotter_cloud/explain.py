@@ -11,6 +11,8 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from .queries import incident_kind
+
 LANGS = ("en", "hi", "ta")
 
 TEMPLATES: dict[str, dict[str, str]] = {
@@ -28,6 +30,14 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "downgrade.risk": "Devices that connect to it lose WPA3 protection. An attacker can then try to guess the Wi-Fi password.",
         "downgrade.todo": "Switch the main network to WPA3-only when all devices support it.",
         "downgrade.todo_client": "On device {client}, forget the network and join it again.",
+        "notice.title": "Same-name network to confirm",
+        "notice.happened": "Another network with your network's name \"{ssid}\" appeared nearby.",
+        "notice.address": "Its hardware address ({bssid}) is not one of your access points.",
+        "notice.meaning": "It may be a neighbour's network with the same name, or a copy set up to lure your devices. No sign of harm to your devices has been seen so far.",
+        "notice.open": "It asks for no password.",
+        "notice.security": "It offers {security} security.",
+        "notice.todo": "Ask the household whether it is a neighbour's network. If it is, the operator can mark it as known. Do not join it until then.",
+        "notice.urgency": "Check soon: confirm whether you know this network.",
         "incident.witnesses": "Witnesses that heard it: {heard} of {total} ({names}).",
         "incident.fp": "Radio fingerprint: {fp}.",
         "incident.ttd": "Time to detect: {seconds} s.",
@@ -53,6 +63,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "plan.move_to_iot_network": "Move legacy devices to a separate IoT network. Devices to move: {count}.",
         "plan.require_pmf": "Require protected management frames (PMF) on the main network.",
         "plan.set_wpa3_only": "Switch the main network to WPA3-only.",
+        "plan.enable_transition_disable": "Turn on WPA3 Transition Disable, so devices refuse a WPA2 copy of this network. Do this only after every device supports WPA3.",
         "heartbeat.title": "Gateway status",
         "heartbeat.online": "Witnesses online: {online}.",
         "heartbeat.frames": "Frames processed: {frames}.",
@@ -75,6 +86,14 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "downgrade.risk": "इससे जुड़ने वाले उपकरणों को WPA3 सुरक्षा नहीं मिलती। हमलावर फिर वाई-फ़ाई पासवर्ड का अनुमान लगाने की कोशिश कर सकता है।",
         "downgrade.todo": "सभी उपकरण तैयार होने पर मुख्य नेटवर्क को सिर्फ़ WPA3 पर करें।",
         "downgrade.todo_client": "उपकरण {client} पर नेटवर्क को भूलें और फिर से जोड़ें।",
+        "notice.title": "एक ही नाम का नया नेटवर्क: पुष्टि करें",
+        "notice.happened": 'आपके नेटवर्क के नाम "{ssid}" वाला एक और नेटवर्क पास में दिखा।',
+        "notice.address": "उसका हार्डवेयर पता ({bssid}) आपके किसी एक्सेस पॉइंट का नहीं है।",
+        "notice.meaning": "यह उसी नाम वाला किसी पड़ोसी का नेटवर्क हो सकता है, या आपके उपकरणों को फँसाने के लिए बनाई गई नकल। अब तक आपके उपकरणों को नुकसान का कोई संकेत नहीं मिला है।",
+        "notice.open": "यह नेटवर्क पासवर्ड नहीं माँगता।",
+        "notice.security": "यह नेटवर्क {security} सुरक्षा दिखाता है।",
+        "notice.todo": "घर के लोगों से पूछें कि क्या यह किसी पड़ोसी का नेटवर्क है। अगर है, तो ऑपरेटर इसे जाना-पहचाना नेटवर्क चिह्नित कर सकता है। तब तक इससे न जुड़ें।",
+        "notice.urgency": "जल्द जाँच करें: पुष्टि करें कि क्या आप इस नेटवर्क को जानते हैं।",
         "incident.witnesses": "इसे सुनने वाले विटनेस: {total} में से {heard} ({names})।",
         "incident.fp": "रेडियो फ़िंगरप्रिंट: {fp}।",
         "incident.ttd": "पहचान का समय: {seconds} सेकंड।",
@@ -100,6 +119,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "plan.move_to_iot_network": "पुराने उपकरणों को अलग IoT नेटवर्क पर ले जाएँ। ले जाने वाले उपकरण: {count}।",
         "plan.require_pmf": "मुख्य नेटवर्क पर प्रोटेक्टेड मैनेजमेंट फ़्रेम (PMF) ज़रूरी करें।",
         "plan.set_wpa3_only": "मुख्य नेटवर्क को सिर्फ़ WPA3 पर करें।",
+        "plan.enable_transition_disable": "WPA3 ट्रांज़िशन डिसेबल चालू करें, ताकि उपकरण इस नेटवर्क की WPA2 नकल से न जुड़ें। यह तभी करें जब सभी उपकरण WPA3 चला सकें।",
         "heartbeat.title": "गेटवे की स्थिति",
         "heartbeat.online": "ऑनलाइन विटनेस: {online}।",
         "heartbeat.frames": "जाँचे गए फ़्रेम: {frames}।",
@@ -122,6 +142,14 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "downgrade.risk": "இதில் இணையும் சாதனங்களுக்கு WPA3 பாதுகாப்பு கிடைக்காது. பிறகு தாக்குபவர் வைஃபை கடவுச்சொல்லை ஊகிக்க முயலலாம்.",
         "downgrade.todo": "எல்லா சாதனங்களும் தயாரானதும் முதன்மை நெட்வொர்க்கை WPA3 மட்டும் என மாற்றுங்கள்.",
         "downgrade.todo_client": "சாதனம் {client}-இல் நெட்வொர்க்கை நீக்கி மீண்டும் இணையுங்கள்.",
+        "notice.title": "அதே பெயரில் புதிய நெட்வொர்க்: உறுதிசெய்யவும்",
+        "notice.happened": 'உங்கள் நெட்வொர்க்கின் பெயர் "{ssid}" கொண்ட இன்னொரு நெட்வொர்க் அருகில் தோன்றியது.',
+        "notice.address": "அதன் வன்பொருள் முகவரி ({bssid}) உங்கள் அக்சஸ் பாயிண்ட்கள் எதனுடையதும் அல்ல.",
+        "notice.meaning": "இது அதே பெயருள்ள அண்டை வீட்டாரின் நெட்வொர்க்காக இருக்கலாம், அல்லது உங்கள் சாதனங்களை ஈர்க்க அமைக்கப்பட்ட நகலாக இருக்கலாம். இதுவரை உங்கள் சாதனங்களுக்குப் பாதிப்பு எதுவும் காணப்படவில்லை.",
+        "notice.open": "இந்த நெட்வொர்க் கடவுச்சொல் கேட்பதில்லை.",
+        "notice.security": "இந்த நெட்வொர்க் {security} பாதுகாப்பைக் காட்டுகிறது.",
+        "notice.todo": "இது அண்டை வீட்டாரின் நெட்வொர்க்கா என்று வீட்டில் உள்ளவர்களிடம் கேளுங்கள். ஆம் என்றால், ஆபரேட்டர் அதைத் தெரிந்த நெட்வொர்க் எனக் குறிக்கலாம். அதுவரை அதில் இணைய வேண்டாம்.",
+        "notice.urgency": "விரைவில் சரிபாருங்கள்: இந்த நெட்வொர்க் உங்களுக்குத் தெரிந்ததா என்று உறுதிசெய்யுங்கள்.",
         "incident.witnesses": "இதைக் கேட்ட விட்னஸ்கள்: {total}-இல் {heard} ({names}).",
         "incident.fp": "ரேடியோ கைரேகை: {fp}.",
         "incident.ttd": "கண்டறிய ஆன நேரம்: {seconds} விநாடி.",
@@ -147,6 +175,7 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "plan.move_to_iot_network": "பழைய சாதனங்களை தனி IoT நெட்வொர்க்குக்கு மாற்றுங்கள். மாற்ற வேண்டிய சாதனங்கள்: {count}.",
         "plan.require_pmf": "முதன்மை நெட்வொர்க்கில் பாதுகாக்கப்பட்ட மேலாண்மை ஃப்ரேம்களை (PMF) கட்டாயமாக்குங்கள்.",
         "plan.set_wpa3_only": "முதன்மை நெட்வொர்க்கை WPA3 மட்டும் என மாற்றுங்கள்.",
+        "plan.enable_transition_disable": "WPA3 டிரான்சிஷன் டிசேபிள் வசதியை இயக்குங்கள்; அப்போது சாதனங்கள் இந்த நெட்வொர்க்கின் WPA2 நகலை ஏற்காது. எல்லா சாதனங்களும் WPA3 ஆதரித்த பிறகே இதைச் செய்யுங்கள்.",
         "heartbeat.title": "கேட்வே நிலை",
         "heartbeat.online": "இயங்கும் விட்னஸ்கள்: {online}.",
         "heartbeat.frames": "சரிபார்த்த ஃப்ரேம்கள்: {frames}.",
@@ -167,6 +196,11 @@ CHECK_NAMES: dict[str, dict[str, str]] = {
         "ssid_impersonation": "Home network name from an unknown transmitter",
         "rsn_downgrade": "Weaker security advertised",
         "client_downgrade": "Device moved to weaker security",
+        "new_same_ssid_bssid": "New network with the home name",
+        "spoofed_deauth": "Fake disconnect messages",
+        "client_capture": "Your device joined the other network",
+        "element_copy": "Copied beacon contents",
+        "stronger_than_neighbours": "Stronger than nearby networks",
     },
     "hi": {
         "self_bssid": "अपना पता किसी दूसरे ट्रांसमीटर से",
@@ -177,6 +211,11 @@ CHECK_NAMES: dict[str, dict[str, str]] = {
         "ssid_impersonation": "अनजान ट्रांसमीटर से घर के नेटवर्क का नाम",
         "rsn_downgrade": "कमज़ोर सुरक्षा दिखाई गई",
         "client_downgrade": "उपकरण कमज़ोर सुरक्षा पर गया",
+        "new_same_ssid_bssid": "घर के नाम वाला नया नेटवर्क",
+        "spoofed_deauth": "नकली डिस्कनेक्ट संदेश",
+        "client_capture": "आपका उपकरण दूसरे नेटवर्क से जुड़ा",
+        "element_copy": "बीकन की सामग्री की नकल",
+        "stronger_than_neighbours": "आसपास के नेटवर्कों से तेज़ सिग्नल",
     },
     "ta": {
         "self_bssid": "சொந்த முகவரி வேறு டிரான்ஸ்மிட்டரில் இருந்து",
@@ -187,6 +226,59 @@ CHECK_NAMES: dict[str, dict[str, str]] = {
         "ssid_impersonation": "அறியாத டிரான்ஸ்மிட்டரில் இருந்து வீட்டு நெட்வொர்க் பெயர்",
         "rsn_downgrade": "பலவீனமான பாதுகாப்பு அறிவிக்கப்பட்டது",
         "client_downgrade": "சாதனம் பலவீனமான பாதுகாப்புக்கு மாறியது",
+        "new_same_ssid_bssid": "வீட்டு நெட்வொர்க் பெயருடன் புதிய நெட்வொர்க்",
+        "spoofed_deauth": "போலி துண்டிப்புச் செய்திகள்",
+        "client_capture": "உங்கள் சாதனம் மற்ற நெட்வொர்க்கில் இணைந்தது",
+        "element_copy": "நகலெடுக்கப்பட்ட பீக்கன் உள்ளடக்கம்",
+        "stronger_than_neighbours": "அருகிலுள்ள நெட்வொர்க்குகளை விட வலுவான சிக்னல்",
+    },
+}
+
+# One plain-language note per check introduced with notices and alarms (design section 14).
+# Shown once per explanation as `check_notes`; older checks have no note.
+CHECK_DESCRIPTIONS: dict[str, dict[str, str]] = {
+    "en": {
+        "new_same_ssid_bssid": "a network that was not here before uses your home network's name. A neighbour's network can do this too, so it needs a check.",
+        "spoofed_deauth": "messages that disconnect devices were sent in your access point's name, but your access point did not send them. This is how an attacker pushes devices off the real network.",
+        "client_capture": "a device that belongs to this home connected to the other network instead of yours.",
+        "element_copy": "the other network's beacons are a near-exact copy of your access point's. A neighbour's own equipment rarely does this.",
+        "stronger_than_neighbours": "the other network's signal is stronger than other nearby networks. On its own this proves nothing; it adds weight to other signs.",
+    },
+    "hi": {
+        "new_same_ssid_bssid": "एक ऐसा नेटवर्क, जो पहले यहाँ नहीं था, आपके घर के नेटवर्क का नाम इस्तेमाल कर रहा है। किसी पड़ोसी का नेटवर्क भी ऐसा कर सकता है, इसलिए इसकी जाँच ज़रूरी है।",
+        "spoofed_deauth": "उपकरणों को डिस्कनेक्ट करने वाले संदेश आपके एक्सेस पॉइंट के नाम से भेजे गए, पर आपके एक्सेस पॉइंट ने उन्हें नहीं भेजा। हमलावर इसी तरह उपकरणों को असली नेटवर्क से हटाता है।",
+        "client_capture": "इस घर का एक उपकरण आपके नेटवर्क के बजाय दूसरे नेटवर्क से जुड़ गया।",
+        "element_copy": "दूसरे नेटवर्क के बीकन लगभग हूबहू आपके एक्सेस पॉइंट के बीकन जैसे हैं। किसी पड़ोसी के अपने उपकरण से ऐसा कम ही होता है।",
+        "stronger_than_neighbours": "दूसरे नेटवर्क का सिग्नल आसपास के बाकी नेटवर्कों से तेज़ है। सिर्फ़ इससे कुछ साबित नहीं होता; यह दूसरे संकेतों को वज़न देता है।",
+    },
+    "ta": {
+        "new_same_ssid_bssid": "முன்பு இங்கு இல்லாத ஒரு நெட்வொர்க் உங்கள் வீட்டு நெட்வொர்க்கின் பெயரைப் பயன்படுத்துகிறது. அண்டை வீட்டாரின் நெட்வொர்க்கும் இப்படி இருக்கலாம், எனவே சரிபார்க்க வேண்டும்.",
+        "spoofed_deauth": "சாதனங்களைத் துண்டிக்கும் செய்திகள் உங்கள் அக்சஸ் பாயிண்டின் பெயரில் அனுப்பப்பட்டன, ஆனால் உங்கள் அக்சஸ் பாயிண்ட் அவற்றை அனுப்பவில்லை. தாக்குபவர் இப்படித்தான் சாதனங்களை உண்மையான நெட்வொர்க்கிலிருந்து வெளியேற்றுவார்.",
+        "client_capture": "இந்த வீட்டைச் சேர்ந்த ஒரு சாதனம் உங்கள் நெட்வொர்க்குக்குப் பதிலாக மற்ற நெட்வொர்க்கில் இணைந்தது.",
+        "element_copy": "மற்ற நெட்வொர்க்கின் பீக்கன்கள் உங்கள் அக்சஸ் பாயிண்டின் பீக்கன்களின் ஏறக்குறைய அப்படியே உள்ள நகல். அண்டை வீட்டாரின் சொந்தக் கருவியில் இது அரிதாகவே நடக்கும்.",
+        "stronger_than_neighbours": "மற்ற நெட்வொர்க்கின் சிக்னல் அருகிலுள்ள பிற நெட்வொர்க்குகளை விட வலுவாக உள்ளது. இது மட்டும் எதையும் நிரூபிக்காது; மற்ற அறிகுறிகளுக்கு வலு சேர்க்கிறது.",
+    },
+}
+
+# Short labels for migration-plan actions.
+ACTION_NAMES: dict[str, dict[str, str]] = {
+    "en": {
+        "move_to_iot_network": "Move to IoT network",
+        "require_pmf": "Require PMF",
+        "set_wpa3_only": "Set WPA3-only",
+        "enable_transition_disable": "Turn on Transition Disable",
+    },
+    "hi": {
+        "move_to_iot_network": "IoT नेटवर्क पर ले जाएँ",
+        "require_pmf": "PMF ज़रूरी करें",
+        "set_wpa3_only": "सिर्फ़ WPA3 करें",
+        "enable_transition_disable": "ट्रांज़िशन डिसेबल चालू करें",
+    },
+    "ta": {
+        "move_to_iot_network": "IoT நெட்வொர்க்குக்கு மாற்றவும்",
+        "require_pmf": "PMF-ஐ கட்டாயமாக்கவும்",
+        "set_wpa3_only": "WPA3 மட்டும் என அமைக்கவும்",
+        "enable_transition_disable": "டிரான்சிஷன் டிசேபிளை இயக்கவும்",
     },
 }
 
@@ -232,6 +324,17 @@ class _T:
     def check(self, name: str) -> str:
         return CHECK_NAMES[self.lang].get(name, name)
 
+    def check_notes(self, evidence: list[dict[str, Any]]) -> list[str]:
+        """One note per distinct check that has a description, in evidence order."""
+        notes, seen = [], set()
+        for e in evidence:
+            c = e["check"]
+            if c in seen or c not in CHECK_DESCRIPTIONS[self.lang]:
+                continue
+            seen.add(c)
+            notes.append(f"{self.check(c)}: {CHECK_DESCRIPTIONS[self.lang][c]}")
+        return notes
+
 
 def _join(parts: list[str]) -> str:
     return " ".join(p for p in parts if p)
@@ -247,20 +350,32 @@ def _incident(ev: dict[str, Any], T: _T) -> dict[str, Any]:
         T("incident.ttd", seconds=_seconds(ev["time_to_detect_ms"])),
     ]
     score = T("incident.score", pct=int(round(ev["score"] * 100)))
-    if is_twin:
+    security = ev["advertised_security"]
+    if incident_kind(ev) == "notice":
+        # A new same-name network with no sign of harm: a question to confirm, not an attack.
+        # The score is left out on purpose: it is not a confidence that this is an attack.
+        title = T("notice.title")
+        happened = [T("notice.happened", ssid=ev["ssid"]), T("notice.address", bssid=ev["subject_bssid"]), *common]
+        meaning = [
+            T("notice.meaning"),
+            T("notice.open") if security.upper() == "OPEN" else T("notice.security", security=security),
+        ]
+        todo = [T("notice.todo")]
+        urgency = T("notice.urgency")
+    elif is_twin:
         title = T("twin.title")
         happened = [
             T("twin.happened", ssid=ev["ssid"]),
             T("twin.cloned" if ev["bssid_cloned"] else "twin.not_cloned", bssid=ev["subject_bssid"]),
             *common,
         ]
-        security = ev["advertised_security"]
         meaning = [
             score,
             T("twin.risk"),
             T("twin.open") if security.upper() == "OPEN" else T("twin.security", security=security),
         ]
         todo = [T(f"todo.{sev}")]
+        urgency = T(f"urgency.{sev}")
     else:
         title = T("downgrade.title")
         client = ev["client_id"]
@@ -271,6 +386,7 @@ def _incident(ev: dict[str, Any], T: _T) -> dict[str, Any]:
         ]
         meaning = [score, T("downgrade.risk")]
         todo = [T(f"todo.{sev}"), T("downgrade.todo"), T("downgrade.todo_client", client=client) if client else ""]
+        urgency = T(f"urgency.{sev}")
     evidence = [
         T(
             "evidence.line",
@@ -286,8 +402,9 @@ def _incident(ev: dict[str, Any], T: _T) -> dict[str, Any]:
         "what_happened": _join(happened),
         "what_it_means": _join(meaning),
         "what_to_do": _join(todo),
-        "urgency": T(f"urgency.{sev}"),
+        "urgency": urgency,
         "evidence": evidence,
+        "check_notes": T.check_notes(ev["evidence"]),
         "steps": [],
     }
 
@@ -316,6 +433,7 @@ def _readiness(ev: dict[str, Any], T: _T) -> dict[str, Any]:
         "what_to_do": T("readiness.todo") if steps else T("readiness.todo_none"),
         "urgency": T("readiness.urgency"),
         "evidence": [],
+        "check_notes": [],
         "steps": steps,
     }
 
@@ -334,6 +452,7 @@ def _heartbeat(ev: dict[str, Any], T: _T) -> dict[str, Any]:
         "what_to_do": T("heartbeat.todo"),
         "urgency": T("heartbeat.urgency"),
         "evidence": [],
+        "check_notes": [],
         "steps": [],
     }
 
@@ -348,15 +467,21 @@ def explain_event(ev: dict[str, Any], lang: str = "en") -> dict[str, Any]:
         "heartbeat": _heartbeat,
     }[ev["type"]]
     body = builder(ev, T)
+    kind = incident_kind(ev) if ev["type"] in ("twin_detected", "downgrade_attempt") else None
+    fields = FIELDS_USED[ev["type"]]
+    if kind == "notice":
+        fields = [f for f in fields if f != "score"]  # the notice template does not state the score
     return {
         "event_id": ev["event_id"],
         "event_type": ev["type"],
         "home_id": ev["home_id"],
         "ts": ev["ts"],
         "severity": ev["severity"],
+        # alarm, warning, notice or info for twin and downgrade events; None for other types.
+        "kind": kind,
         "lang": lang,
         **body,
-        "fields_used": FIELDS_USED[ev["type"]],
+        "fields_used": fields,
     }
 
 
@@ -366,7 +491,9 @@ def template_version() -> str:
     import hashlib
     import json
 
-    blob = json.dumps({"t": TEMPLATES["en"], "c": CHECK_NAMES["en"]}, sort_keys=True, ensure_ascii=False)
+    blob = json.dumps(
+        {"t": TEMPLATES["en"], "c": CHECK_NAMES["en"], "d": CHECK_DESCRIPTIONS["en"]}, sort_keys=True, ensure_ascii=False
+    )
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 

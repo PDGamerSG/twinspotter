@@ -28,7 +28,7 @@ def get(client, event_id, lang="en"):
 
 
 def text_of(e) -> str:
-    parts = [e[s] for s in SECTIONS] + e["evidence"] + e["steps"]
+    parts = [e[s] for s in SECTIONS] + e["evidence"] + e["steps"] + e.get("check_notes", [])
     return "\n".join(parts)
 
 
@@ -51,11 +51,83 @@ def test_english_twin_explanation(seeded):
     )
 
 
-def test_open_network_and_different_address(seeded):
+def test_notice_has_its_own_template(seeded):
+    # Sample event 02: own BSSID, severity warning -> a notice, not an evil-twin alarm.
     e = get(seeded, OPEN_TWIN_ID)
-    assert "different hardware address" in e["what_happened"]
+    assert e["kind"] == "notice"
+    assert e["title"] == "Same-name network to confirm"
+    assert "Evil twin" not in e["title"]
+    assert 'Another network with your network\'s name "ACT_Fibernet_5G" appeared nearby.' in e["what_happened"]
+    assert "12:34:56:aa:bb:cc" in e["what_happened"]
+    assert "not one of your access points" in e["what_happened"]
+    assert "neighbour" in e["what_it_means"] and "copy" in e["what_it_means"]
     assert "asks for no password" in e["what_it_means"]
+    assert "neighbour's" in e["what_to_do"] and "Do not join it" in e["what_to_do"]
     assert e["urgency"].startswith("Check soon")
+    assert "Urgent" not in e["urgency"]
+
+
+def test_alarm_twin_with_own_bssid_keeps_the_alarm_template():
+    ev = f.twin(
+        bssid_cloned=False,
+        severity="critical",
+        subject_bssid="9e:00:00:00:00:01",
+        evidence=[{"check": "spoofed_deauth", "witness_id": "gw", "observed": "14 deauth frames from home BSSID",
+                   "expected": "no deauth frames not sent by gw", "weight": 0.6},
+                  {"check": "client_capture", "witness_id": "gw", "observed": "dev-aa11bb joined 9e:00:00:00:00:01",
+                   "expected": "home clients join only home BSSIDs", "weight": 0.4}],
+    )
+    e = explain.explain_event(ev, "en")
+    assert e["kind"] == "alarm"
+    assert e["title"] == "Evil twin detected"
+    assert e["urgency"].startswith("Urgent")
+    assert e["evidence"][0].startswith("gw: Fake disconnect messages.")
+    assert e["evidence"][1].startswith("gw: Your device joined the other network.")
+
+
+NEW_CHECKS = ["new_same_ssid_bssid", "spoofed_deauth", "client_capture", "element_copy", "stronger_than_neighbours"]
+
+
+@pytest.mark.parametrize("lang", LANGS)
+def test_new_checks_have_labels_and_descriptions(lang):
+    for c in NEW_CHECKS:
+        assert explain.CHECK_NAMES[lang][c]
+        assert explain.CHECK_DESCRIPTIONS[lang][c]
+    assert set(explain.CHECK_DESCRIPTIONS[lang]) == set(explain.CHECK_DESCRIPTIONS["en"])
+    assert set(explain.ACTION_NAMES[lang]) == set(explain.ACTION_NAMES["en"])
+    assert "enable_transition_disable" in explain.ACTION_NAMES[lang]
+
+
+@pytest.mark.parametrize("lang,script", [("hi", DEVANAGARI), ("ta", TAMIL)])
+def test_check_notes_explain_new_checks_once_each(lang, script):
+    ev = f.twin(
+        bssid_cloned=False,
+        severity="warning",
+        evidence=[
+            {"check": "new_same_ssid_bssid", "witness_id": "gw", "observed": "x", "expected": "y", "weight": 0.5},
+            {"check": "new_same_ssid_bssid", "witness_id": "node-1", "observed": "x", "expected": "y", "weight": 0.3},
+            {"check": "stronger_than_neighbours", "witness_id": "gw", "observed": "x", "expected": "y", "weight": 0.2},
+        ],
+    )
+    for lng, scr in (("en", None), (lang, script)):
+        e = explain.explain_event(ev, lng)
+        assert len(e["check_notes"]) == 2
+        assert e["check_notes"][0].startswith(explain.CHECK_NAMES[lng]["new_same_ssid_bssid"] + ": ")
+        if scr:
+            assert scr.search(e["check_notes"][0])
+            assert scr.search(e["title"]) and scr.search(e["what_to_do"])
+
+
+def test_old_checks_have_no_note():
+    e = explain.explain_event(f.twin(), "en")
+    assert e["check_notes"] == []
+
+
+def test_transition_disable_step_is_localised():
+    rr = f.readiness(plan=[{"step": 1, "action": "enable_transition_disable", "detail": "edge text"}])
+    for lang, word in (("en", "Transition Disable"), ("hi", "ट्रांज़िशन डिसेबल"), ("ta", "டிரான்சிஷன் டிசேபி")):
+        (step,) = explain.explain_event(rr, lang)["steps"]
+        assert word in step and "edge text" not in step
 
 
 def test_downgrade_mentions_client(seeded):
