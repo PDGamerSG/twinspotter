@@ -1,4 +1,5 @@
 import { HugeiconsIcon } from "@hugeicons/react"
+import { Link } from "react-router"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -35,6 +36,28 @@ export function Mono({ children, className }: { children: React.ReactNode; class
 }
 
 export function ApiError({ error }: { error: Error }) {
+  // The API answered with a client error (an unknown home, a bad link): it is reachable, so say what it said.
+  const status = (error as Error & { status?: number }).status
+  if (status !== undefined && status >= 400 && status < 500) {
+    return (
+      <Alert variant="destructive">
+        <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} />
+        <AlertTitle>{status === 404 ? "Not found" : "The Fleet API refused this request"}</AlertTitle>
+        <AlertDescription>
+          {error.message}.{" "}
+          {status === 404 ? (
+            <>
+              Check the address, or pick one from the{" "}
+              <Link to="/homes" className="underline">
+                homes list
+              </Link>
+              .
+            </>
+          ) : null}
+        </AlertDescription>
+      </Alert>
+    )
+  }
   return (
     <Alert variant="destructive">
       <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} />

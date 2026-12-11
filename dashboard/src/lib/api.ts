@@ -371,6 +371,15 @@ export function apiHeaders(extra?: Record<string, string>): Record<string, strin
   return { [SESSION_HEADER]: sessionId(), ...extra }
 }
 
+/** An HTTP error answer from the Fleet API (as opposed to the API being unreachable). */
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
   const r = await fetch(`${BASE}${path}`, { signal, headers: apiHeaders() })
   if (!r.ok) {
@@ -381,17 +390,9 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T>
     } catch {
       /* keep status text */
     }
-    throw new Error(detail)
+    throw new ApiError(r.status, detail)
   }
   return (await r.json()) as T
-}
-
-export class ApiError extends Error {
-  status: number
-  constructor(status: number, message: string) {
-    super(message)
-    this.status = status
-  }
 }
 
 export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {

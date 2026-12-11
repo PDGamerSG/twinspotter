@@ -583,13 +583,13 @@ export function FleetPage() {
           label="Open incidents"
           value={s.open_incidents}
           tone="critical"
-          hint={`Alarms and warnings: ${s.open_critical} critical, ${s.open_warning} warning, in ${s.homes_with_open_incidents} homes${s.open_acknowledged ? `; ${s.open_acknowledged} acknowledged` : ""}`}
+          hint={`Alarms and warnings: ${s.open_critical} critical, ${s.open_warning} warning, in ${s.homes_with_open_incidents} ${s.homes_with_open_incidents === 1 ? "home" : "homes"}${s.open_acknowledged ? `; ${s.open_acknowledged} acknowledged` : ""}`}
         />
         <Kpi
           label="To confirm"
           value={s.open_notices}
           tone="notice"
-          hint={`New same-name networks in ${s.homes_to_confirm} homes. Not attacks: ask whether they are neighbours'.`}
+          hint={`New same-name networks in the last ${s.open_window_hours} h, in ${s.homes_to_confirm} ${s.homes_to_confirm === 1 ? "home" : "homes"}. Not attacks: ask whether they are neighbours'.`}
         />
         <Kpi
           label="Active campaigns"

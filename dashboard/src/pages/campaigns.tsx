@@ -129,6 +129,11 @@ function eventMix(c: Campaign): string {
   return parts.join(", ")
 }
 
+/** Homes that saw this transmitter only as a same-name notice (no alarm or warning there). */
+function noticeOnlyHomes(c: Campaign): number {
+  return c.homes.filter((h) => h.notice_only).length
+}
+
 function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean }) {
   const clock = useFleetClock()
   return (
@@ -161,8 +166,11 @@ function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean })
           <span>Advertised {c.advertised_security.join(", ")}</span>
           {c.distinct_ssids > 1 ? <span>{c.distinct_ssids} different network names</span> : null}
           {c.confirmed ? (
-            c.notice_events ? (
-              <span>{c.notice_events} same-name notices in homes it has not attacked</span>
+            noticeOnlyHomes(c) ? (
+              <span>
+                {noticeOnlyHomes(c)} {noticeOnlyHomes(c) === 1 ? "home" : "homes"} it has not attacked saw only same-name
+                notices
+              </span>
             ) : null
           ) : (
             <span>Every sighting is a notice: no alarm or warning yet</span>
