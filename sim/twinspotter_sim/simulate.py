@@ -20,12 +20,17 @@ from typing import Optional
 import numpy as np
 
 from . import devices as D
-from .frames import RT_FLAG_BADFCS, RadiotapPcapWriter, Template, assoc_template, beacon_template, probe_resp_template, radiotap_header
+from .frames import (RT_FLAG_BADFCS, RadiotapPcapWriter, Template, assoc_template, beacon_template, deauth_template,
+                     probe_resp_template, radiotap_header)
 from .radio import FloorPlan, RadioEnv
 
 BI_US = 102_400  # 100 TU
-BENIGN = ("B0", "B1", "B2", "B3", "B4", "B5", "B6")
-ATTACKS = ("A1", "A2", "A3", "A4", "A5", "A6")
+BENIGN = ("B0", "B1", "B2", "B3", "B4", "B5", "B6", "B7")
+ATTACKS = ("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8")
+# Scenarios whose access points also send genuine deauthentication / disassociation frames (band steering, idle
+# clients). A1-A6 are left exactly as they were before this model existed, so their numbers stay comparable.
+GENUINE_DEAUTH = BENIGN + ("A7", "A8")
+BROADCAST = "ff:ff:ff:ff:ff:ff"
 SCENARIOS = BENIGN + ATTACKS
 DEFAULT_BASE_TIME = datetime(2026, 12, 11, 9, 0, 0, tzinfo=timezone.utc).timestamp()
 LEARNING_S = 120.0
@@ -90,6 +95,7 @@ class Transmitter:
     seq_lambda: float = 0.2            # hidden management frames per beacon interval
     seq_start: int = 0
     explicit: list = field(default_factory=list)   # client frames: (t, pos, chan, power, tpl)
+    mgmt: list = field(default_factory=list)       # extra frames on the transmitter's own counter: (t, tpl, retry)
 
 
 @dataclass
@@ -193,7 +199,7 @@ def build_run(scenario: str, seed: int, *, home_id: Optional[str] = None, buildi
         mode = str(rng.choice(["WPA3-transition", "WPA2", "WPA3"], p=[0.6, 0.25, 0.15]))
     if home_ssid:
         ssid = home_ssid
-    elif scenario in ("B1", "B6"):
+    elif scenario in ("B1", "B6", "B7"):
         ssid = ISP_DEFAULT_SSID
     else:
         ssid = f"{rng.choice(SURNAMES)}_Home" if rng.random() < 0.7 else f"{ISP_DEFAULT_SSID}_{rng.integers(0, 0xFFFF):04X}"
@@ -323,6 +329,15 @@ def build_run(scenario: str, seed: int, *, home_id: Optional[str] = None, buildi
         nb_mode = str(rng.choice(["WPA2", "WPA3-transition", "WPA2-PMF"], p=[0.5, 0.4, 0.1]))
         t_on = float(rng.uniform(LEARNING_S + 20, dur - 200))
         nb_info.append(("same_ssid", pos, nb_model, nb_mode, ssid, chan, t_on))
+    if scenario == "B7":
+        # a genuine neighbour switches on a same-name router after learning, close to the home and strong;
+        # home clients sometimes try to join it and fail (wrong password), see below
+        pos = _outside_point(rng, W, H, 0.5, 4.0)
+        same_model = bool(rng.random() < 0.5)
+        nb_model = model if same_model else D.ROUTER_MODELS[str(rng.choice([m for m in D.ROUTER_MODELS if m != model_key]))]
+        nb_mode = str(rng.choice(["WPA2", "WPA3-transition", "WPA2-PMF"], p=[0.5, 0.4, 0.1]))
+        t_on = float(rng.uniform(LEARNING_S + 20, dur - 200))
+        nb_info.append(("same_ssid", pos, nb_model, nb_mode, ssid, chan, t_on))
     for k, (kind, pos, nb_model, nb_mode, nb_ssid, nb_chan, t_on) in enumerate(nb_info):
         tid = f"nb-{k}" if kind == "nb" else "nb-same-ssid"
         mac = _mac(rng, nb_model.oui if rng.random() < 0.5 else str(rng.choice(D.NEIGHBOUR_OUIS)))
@@ -330,7 +345,8 @@ def build_run(scenario: str, seed: int, *, home_id: Optional[str] = None, buildi
         btpl = bank.add(beacon_template(mac, elts, privacy=_privacy(nb_mode)), f"{tid}/beacon")
         tx = Transmitter(tid, "neighbour", mac, Clock(rng.uniform(1e9, 5e12), rng.uniform(-20, 20)),
                          seq_lambda=float(rng.uniform(0, 0.8)), seq_start=int(rng.integers(0, 4096)))
-        tx.epochs = [Epoch(t_on, dur, pos, nb_chan, float(rng.uniform(15, 20)), btpl)]
+        tx.epochs = [Epoch(t_on, dur, pos, nb_chan, float(rng.uniform(17, 20) if scenario == "B7" and kind == "same_ssid"
+                                                       else rng.uniform(15, 20)), btpl)]
         txs.append(tx)
         if kind == "same_ssid":
             truth["benign_events"].append({"type": "same_ssid_neighbour", "bssid": mac, "t_on": round(t_on, 3),
@@ -362,6 +378,7 @@ def build_run(scenario: str, seed: int, *, home_id: Optional[str] = None, buildi
         prof = c["profile"]
         elts = D.assoc_elements(prof, ssid, c["akm"], c["pairwise"])
         t0 = float(rng.uniform(2, 100))
+        c["t0"] = t0
         ap = nearest_ap(c["pos"])
         tpl = bank.add(assoc_template(c["mac"], ap_bssid[ap], elts), f"{c['tid']}/assoc")
         tx.explicit.append((t0, c["pos"], chan, 15.0, tpl))
@@ -379,11 +396,21 @@ def build_run(scenario: str, seed: int, *, home_id: Optional[str] = None, buildi
                 k += 1
         txs.append(tx)
 
+    if scenario == "B7":
+        _add_failed_neighbour_joins(rng, bank, txs, clients, ssid, chan, ap_bssid, nearest_ap, dur, truth)
+    if scenario in GENUINE_DEAUTH:
+        # own random stream, so the draws above (and every earlier scenario) are unchanged
+        _add_genuine_deauths(_rng(seed, scenario, "mgmt"), bank, txs, clients, ssid, ap_ids, ap_bssid, ap_tx,
+                             nearest_ap, chan_schedule, dur, truth)
+
     run = Run(scenario, seed, dur, base, {}, plan, exponent, background_loss, bank.items, txs, witnesses,
               chan_schedule, truth, rng_seed=int(rng.integers(0, 2**31)))
 
     # ---- attacks
-    if is_attack:
+    if scenario in ("A7", "A8"):
+        _add_active_twin(run, rng, bank, scenario, attacker or {}, model, mode, ssid, chan, ap_pos, ap_bssid, ap_power,
+                         ap_tx, clients)
+    elif is_attack:
         _add_attacker(run, rng, bank, scenario, attacker or {}, model, mode, ssid, chan, ap_ids, ap_pos, ap_bssid,
                       ap_power, ap_tx, clients, env_probe)
     run.templates = bank.items
@@ -414,6 +441,180 @@ def _outside_point(rng, W, H, dmin, dmax):
     return (float(rng.uniform(-2, W + 2)), H + d)
 
 
+def _place_attacker(rng, plan: FloorPlan, v_pos) -> tuple[bool, tuple]:
+    """Attacker position near the victim: inside the home (half the runs) or just outside the nearest wall."""
+    W, H = plan.width, plan.height
+    inside = bool(rng.random() < 0.5)
+    if inside:
+        for _ in range(100):
+            ang, r = rng.uniform(0, 2 * math.pi), rng.uniform(1.0, 4.0)
+            a_pos = (v_pos[0] + r * math.cos(ang), v_pos[1] + r * math.sin(ang))
+            if plan.inside(a_pos):
+                break
+        else:
+            a_pos = v_pos
+    else:
+        # nearest boundary to the victim, then outward into a corridor or neighbouring flat
+        dists = [v_pos[0], W - v_pos[0], v_pos[1], H - v_pos[1]]
+        side = int(np.argmin(dists))
+        out = float(rng.uniform(0.5, 6.0))
+        lat = float(rng.normal(0, 2.0))
+        a_pos = [(-out, v_pos[1] + lat), (W + out, v_pos[1] + lat), (v_pos[0] + lat, -out), (v_pos[0] + lat, H + out)][side]
+    return inside, (float(a_pos[0]), float(a_pos[1]))
+
+
+def _chan_at(chan_schedule: list, t: float) -> int:
+    return [c for t0, c in chan_schedule if t0 <= t][-1]
+
+
+def _ap_up(tx: Transmitter, t: float) -> bool:
+    return any(ep.t0 <= t < ep.t1 for ep in tx.epochs)
+
+
+def _add_genuine_deauths(rng, bank, txs, clients, ssid, ap_ids, ap_bssid, ap_tx, nearest_ap, chan_schedule, dur, truth):
+    """The home's own access points send deauthentication or disassociation frames now and then (band steering,
+    idle clients). They use the access point's own sequence counter; some are retransmitted with the retry bit.
+    Most clients come back with a reassociation request within seconds."""
+    by_tid = {tx.tid: tx for tx in txs}
+    cands = [c for c in clients if not (truth["scenario"] == "B5" and c["tid"] in ("cl-0", "cl-1", "cl-2"))]
+    if not cands:
+        return
+    n = int(rng.poisson(0.5)) + int(rng.poisson(2.0))
+    for _ in range(n):
+        c = cands[int(rng.integers(0, len(cands)))]
+        lo = c.get("t0", 0.0) + 5.0
+        if lo >= dur - 10.0:
+            continue
+        t = float(rng.uniform(lo, dur - 10.0))
+        ap = nearest_ap(c["pos"])
+        aptx = ap_tx[ap_ids[ap]]
+        if not _ap_up(aptx, t):
+            continue
+        disassoc = bool(rng.random() < 0.5)
+        reason = int(rng.choice([5, 12])) if disassoc else int(rng.choice([3, 4]))
+        aptx.mgmt.append((t, bank.add(deauth_template(ap_bssid[ap], c["mac"], reason, disassoc), "ap/deauth"), False))
+        if rng.random() < 0.3:
+            aptx.mgmt.append((t + float(rng.uniform(0.0005, 0.003)),
+                              bank.add(deauth_template(ap_bssid[ap], c["mac"], reason, disassoc, retry=True), "ap/deauth-retry"),
+                              True))
+        back = bool(rng.random() < 0.85)
+        if back:
+            tb = t + float(rng.uniform(0.5, 5.0))
+            elts = D.assoc_elements(c["profile"], ssid, c["akm"], c["pairwise"])
+            tpl = bank.add(assoc_template(c["mac"], ap_bssid[ap], elts, reassoc=True), f"{c['tid']}/back")
+            by_tid[c["tid"]].explicit.append((tb, c["pos"], _chan_at(chan_schedule, tb), 15.0, tpl))
+        truth["benign_events"].append({"type": "genuine_deauth", "t": round(t, 3), "ap": ap_ids[ap], "client": c["mac"],
+                                       "frame": "disassoc" if disassoc else "deauth", "reason": reason,
+                                       "client_returned": back})
+
+
+def _add_failed_neighbour_joins(rng, bank, txs, clients, ssid, chan, ap_bssid, nearest_ap, dur, truth):
+    """B7: home clients now and then try the strong same-name neighbour, fail (wrong password) and come back."""
+    nb = next(tx for tx in txs if tx.tid == "nb-same-ssid")
+    t_on = nb.epochs[0].t0
+    by_tid = {tx.tid: tx for tx in txs}
+    for _ in range(int(rng.integers(1, 4))):
+        c = clients[int(rng.integers(0, len(clients)))]
+        t = float(rng.uniform(t_on + 10.0, dur - 30.0))
+        elts = D.assoc_elements(c["profile"], ssid, c["akm"], c["pairwise"])
+        tx = by_tid[c["tid"]]
+        tx.explicit.append((t, c["pos"], chan, 15.0, bank.add(assoc_template(c["mac"], nb.mac, elts), f"{c['tid']}/try-nb")))
+        if rng.random() < 0.5:   # a second attempt before giving up
+            t += float(rng.uniform(0.5, 2.0))
+            tx.explicit.append((t, c["pos"], chan, 15.0, bank.add(assoc_template(c["mac"], nb.mac, elts), f"{c['tid']}/try-nb2")))
+        tb = t + float(rng.uniform(1.0, 8.0))
+        ap = nearest_ap(c["pos"])
+        tx.explicit.append((tb, c["pos"], chan, 15.0,
+                            bank.add(assoc_template(c["mac"], ap_bssid[ap], elts, reassoc=True), f"{c['tid']}/back")))
+        truth["benign_events"].append({"type": "client_tries_neighbour", "t": round(t, 3), "client": c["mac"],
+                                       "neighbour": nb.mac, "returned_after_s": round(tb - t, 2)})
+
+
+def _add_active_twin(run, rng, bank, scenario, hw_over, model, mode, ssid, chan, ap_pos, ap_bssid, ap_power, ap_tx,
+                     clients):
+    """A7: a twin with its own BSSID and the home SSID that sends spoofed deauthentication frames in the home
+    access point's name to a home client; the client then joins the twin when the twin is the stronger signal at
+    the client, otherwise it comes back to the home (sometimes after trying the twin). A8: the same twin without
+    deauthentication: the client moves to it by itself when it is stronger (a lure)."""
+    dur = run.duration
+    hw = default_attacker_hw(rng)
+    hw.update(hw_over)
+    t_a = float(rng.uniform(150, 210))
+    victim = clients[int(rng.integers(0, len(clients)))]
+    v_pos = victim["pos"]
+    inside, a_pos = _place_attacker(rng, run.plan, v_pos)
+    env = RadioEnv(np.random.default_rng(run.rng_seed + 7), run.plan, run.exponent, dur)
+    home_rx = [ap_power[i] - env.path_loss(ap_pos[i], v_pos, 5200) for i in range(3)]
+    v_ap = int(np.argmax(home_rx))
+    pl_av = env.path_loss(a_pos, v_pos, 5200)
+    margin = float(rng.uniform(3, 12))
+    power = float(np.clip(home_rx[v_ap] + margin + pl_av, 0.0, 20.0))
+    stronger = power - pl_av > home_rx[v_ap]
+    bssid = hw["mac"]
+    a_mode = hw.get("twin_mode") or (mode if rng.random() < 0.8 else "OPEN")
+    copied = bool(hw["twin_copy"]) if "twin_copy" in hw else bool(rng.random() < 0.5)
+    elts = (model if copied else D.ATTACKER_MODEL).elements(ssid, chan, a_mode)
+    tx = Transmitter("twin", "twin", bssid, Clock(rng.uniform(1e9, 5e12), hw["skew_ppm"]), seq_lambda=hw["seq_lambda"],
+                     seq_start=int(rng.integers(0, 4096)))
+    tx.epochs = [Epoch(t_a, dur, a_pos, chan, power, bank.add(beacon_template(bssid, elts, privacy=_privacy(a_mode)),
+                                                              "twin/beacon"))]
+    run.txs.append(tx)
+    vtx = next(t for t in run.txs if t.tid == victim["tid"])
+    v_elts = D.assoc_elements(victim["profile"], ssid, victim["akm"], victim["pairwise"])
+    home_bssid = ap_bssid[v_ap]
+
+    def join_twin(t):
+        vtx.explicit.append((t, v_pos, chan, 15.0, bank.add(assoc_template(victim["mac"], bssid, v_elts), "victim/twin")))
+
+    def back_home(t):
+        vtx.explicit.append((t, v_pos, chan, 15.0,
+                             bank.add(assoc_template(victim["mac"], home_bssid, v_elts, reassoc=True), "victim/home")))
+
+    bursts, captured, tried = [], False, 0
+    t = t_a + float(rng.uniform(5, 20))
+    if scenario == "A7":
+        for b in range(3):
+            if t > dur - 25:
+                break
+            n = int(rng.integers(3, 9))
+            dst = BROADCAST if rng.random() < 0.3 else victim["mac"]
+            # spoofed: the home access point's address as sender, but the attacker radio's own sequence counter
+            dtpl = bank.add(deauth_template(home_bssid, dst, 7), f"twin/deauth{b}")
+            tk = t
+            for _ in range(n):
+                tx.mgmt.append((tk, dtpl, False))
+                tk += float(rng.uniform(0.002, 0.01))
+            bursts.append({"t": round(t, 3), "frames": n, "to": "broadcast" if dst == BROADCAST else "victim"})
+            tc = tk + float(rng.uniform(0.5, 3.0))
+            if stronger:
+                join_twin(tc)
+                captured = True
+                break
+            if rng.random() < 0.3:
+                join_twin(tc)
+                tried += 1
+                tc += float(rng.uniform(1.0, 5.0))
+            back_home(tc)
+            t = tc + float(rng.uniform(20, 40))
+    else:
+        tc = t + float(rng.uniform(5, 40))
+        if stronger:
+            join_twin(tc)
+            captured = True
+        elif rng.random() < 0.5:
+            join_twin(tc)
+            tried += 1
+            back_home(tc + float(rng.uniform(1.0, 5.0)))
+    run.truth["attack"] = {
+        "start_s": round(t_a, 3), "scenario": scenario, "pos": [round(a_pos[0], 2), round(a_pos[1], 2)],
+        "inside_home": inside, "victim_pos": [round(v_pos[0], 2), round(v_pos[1], 2)],
+        "tx_power_dbm": round(power, 1), "bssid": bssid, "cloned": False, "target_bssid": home_bssid,
+        "advertised_mode": a_mode, "skew_ppm": round(hw["skew_ppm"], 2), "matched_witness": None,
+        "victim_client": victim["mac"], "elements_copied": copied, "twin_stronger_at_victim": bool(stronger),
+        "client_captured": captured, "client_tried_and_returned": tried, "deauth_bursts": bursts,
+    }
+
+
 def default_attacker_hw(rng) -> dict:
     return {"skew_ppm": float(rng.uniform(-25, 25)), "mac": _mac(rng, D.ATTACKER_MODEL.oui),
             "seq_lambda": float(rng.uniform(0.0, 0.3)), "naive_full_power": bool(rng.random() < 0.3)}
@@ -437,23 +638,7 @@ def _add_attacker(run, rng, bank, scenario, hw_over, model, mode, ssid, chan, ap
             v_pos = (rng.uniform(0.3, W - 0.3), rng.uniform(0.3, H - 0.3))
             if math.dist(v_pos, gw_pos) >= 3.0:
                 break
-    inside = bool(rng.random() < 0.5)
-    if inside:
-        for _ in range(100):
-            ang, r = rng.uniform(0, 2 * math.pi), rng.uniform(1.0, 4.0)
-            a_pos = (v_pos[0] + r * math.cos(ang), v_pos[1] + r * math.sin(ang))
-            if run.plan.inside(a_pos):
-                break
-        else:
-            a_pos = v_pos
-    else:
-        # nearest boundary to the victim, then outward into a corridor or neighbouring flat
-        dists = [v_pos[0], W - v_pos[0], v_pos[1], H - v_pos[1]]
-        side = int(np.argmin(dists))
-        out = float(rng.uniform(0.5, 6.0))
-        lat = float(rng.normal(0, 2.0))
-        a_pos = [(-out, v_pos[1] + lat), (W + out, v_pos[1] + lat), (v_pos[0] + lat, -out), (v_pos[0] + lat, H + out)][side]
-    a_pos = (float(a_pos[0]), float(a_pos[1]))
+    inside, a_pos = _place_attacker(rng, run.plan, v_pos)
 
     # what the victim hears from the home now (mean, oracle)
     env = RadioEnv(np.random.default_rng(run.rng_seed + 7), run.plan, run.exponent, dur)
@@ -545,6 +730,18 @@ def _ap_emissions(tx: Transmitter, rng: np.random.Generator) -> dict:
         pos_i.append(np.full(nb, ei))
         chan.append(np.full(nb, ep.chan))
         pw.append(np.full(nb, ep.power))
+    retry = None
+    if tx.mgmt:
+        # deauthentication / disassociation frames on the same counter (only scenarios that have them)
+        rows = [(tm, tp, rt, ei) for tm, tp, rt in sorted(tx.mgmt, key=lambda m: m[0])
+                for ei, ep in enumerate(tx.epochs) if ep.t0 <= tm < ep.t1]
+        n_before = sum(len(a) for a in ts)
+        ts.append(np.array([r[0] for r in rows], dtype=np.float64))
+        tpl.append(np.array([r[1] for r in rows], dtype=np.int64))
+        pos_i.append(np.array([r[3] for r in rows], dtype=np.int64))
+        chan.append(np.array([tx.epochs[r[3]].chan for r in rows], dtype=np.int64))
+        pw.append(np.array([tx.epochs[r[3]].power for r in rows], dtype=np.float64))
+        retry = np.concatenate([np.zeros(n_before, dtype=np.int8), np.array([2 if r[2] else 1 for r in rows], dtype=np.int8)])
     if not ts:
         return {"t": np.zeros(0)}
     t = np.concatenate(ts)
@@ -554,6 +751,8 @@ def _ap_emissions(tx: Transmitter, rng: np.random.Generator) -> dict:
     t, tpl_a, ep_i = t[order], tpl_a[order], ep_i[order]
     chan_a = np.concatenate(chan)[order]
     pw_a = np.concatenate(pw)[order]
+    if retry is not None:
+        retry = retry[order]          # 0 beacon / probe response, 1 management frame, 2 its retransmission
     tsf_a = np.floor(tx.clock.tsf(t))
     # sequence numbers: one counter per boot, hidden management frames add gaps
     seq = np.empty(len(t), dtype=np.int64)
@@ -566,8 +765,17 @@ def _ap_emissions(tx: Transmitter, rng: np.random.Generator) -> dict:
         m = boot_id == b
         n = int(m.sum())
         inc = 1 + rng.poisson(tx.seq_lambda, n)
+        if retry is not None:
+            inc[retry[m] == 2] = 0
         s0 = start if b == 0 else int(rng.integers(0, 20))
         seq[m] = (s0 + np.cumsum(inc) - inc[0]) % 4096
+    if retry is not None:
+        last = None
+        for i in np.nonzero(retry)[0].tolist():   # a retransmission repeats its original's sequence number
+            if retry[i] == 1:
+                last = seq[i]
+            elif last is not None:
+                seq[i] = last
     return {"t": t, "tsf": tsf_a, "tpl": tpl_a, "ep": ep_i, "chan": chan_a, "power": pw_a, "seq": seq}
 
 

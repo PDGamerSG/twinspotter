@@ -9,7 +9,8 @@ from __future__ import annotations
 import struct
 from dataclasses import dataclass
 
-from scapy.layers.dot11 import Dot11, Dot11AssoReq, Dot11Beacon, Dot11Elt, Dot11ProbeResp, Dot11ReassoReq
+from scapy.layers.dot11 import (Dot11, Dot11AssoReq, Dot11Beacon, Dot11Deauth, Dot11Disas, Dot11Elt, Dot11ProbeResp,
+                                Dot11ReassoReq)
 from scapy.packet import raw
 
 LINKTYPE_RADIOTAP = 127
@@ -79,6 +80,15 @@ def assoc_template(client: str, bssid: str, elts, reassoc: bool = False) -> Temp
     else:
         pkt = (Dot11(type=0, subtype=0, addr1=bssid, addr2=client, addr3=bssid)
                / Dot11AssoReq(cap="ESS+privacy", listen_interval=10) / _elements(elts))
+    return _template(pkt, False)
+
+
+def deauth_template(sender: str, dst: str, reason: int = 7, disassoc: bool = False, retry: bool = False) -> Template:
+    """Deauthentication (subtype 12) or disassociation (subtype 10) in the name of `sender` (a BSSID).
+    `retry` sets the retry bit of a retransmission, which keeps the original's sequence number."""
+    body = Dot11Disas(reason=reason) if disassoc else Dot11Deauth(reason=reason)
+    pkt = Dot11(type=0, subtype=10 if disassoc else 12, FCfield="retry" if retry else 0,
+                addr1=dst, addr2=sender, addr3=sender) / body
     return _template(pkt, False)
 
 
