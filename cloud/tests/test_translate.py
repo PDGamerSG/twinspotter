@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import httpx2
 import pytest
@@ -105,6 +106,10 @@ def test_readiness_steps_are_translated(seeded_store):
     assert e["steps"] == [f"[od-IN] {s}" for s in en["steps"]]
 
 
+def _all_english(en):
+    return " ".join([en[s] for s in SECTIONS] + en["evidence"] + en["steps"])
+
+
 @pytest.mark.parametrize(
     "mangle,missing",
     [
@@ -117,18 +122,158 @@ def test_readiness_steps_are_translated(seeded_store):
         (lambda t: t.replace("node-1", "node one"), "node-1"),
     ],
 )
-def test_altered_identifier_withholds_the_translation(seeded_store, mangle, missing):
-    fake = FakeTranslator(lambda t, target: mangle(f"[x] {t}"))
-    client = app(seeded_store, fake)
-    en = english(client)
-    e = client.get(f"/v1/explain/{TWIN_ID}", params={"lang": "te"}).json()
+def test_identifier_check_catches_altered_values(seeded_store, mangle, missing):
+    text = _all_english(english(app(seeded_store, FakeTranslator())))
+    assert translate.missing_tokens(text, text) == []
+    assert missing in translate.missing_tokens(text, mangle(text))
+
+
+def _assert_withheld(e, en, lang):
     assert e["translation_withheld"] is True
     assert e["source"] == "template"
     assert e["lang"] == "en"
-    assert e["requested_lang"] == "te"
-    assert missing in e["withheld_reason"]
+    assert e["requested_lang"] == lang
     for s in SECTIONS + ["evidence", "steps"]:
         assert e[s] == en[s]
+
+
+def test_check_still_withholds_after_placeholders_are_restored(seeded_store):
+    # Every placeholder comes back exactly once, but a digit is glued to one: restoring gives
+    # "970%" and the final check refuses it.
+    fake = FakeTranslator(lambda t, target: re.sub(r"(ZQX[A-Z]{2})%", r"\g<1>0%", f"[x] {t}"))
+    client = app(seeded_store, fake)
+    en = english(client)
+    e = client.get(f"/v1/explain/{TWIN_ID}", params={"lang": "te"}).json()
+    _assert_withheld(e, en, "te")
+    assert "97" in e["withheld_reason"]
+
+
+# ---- masking ----------------------------------------------------------------------------
+
+NOISY = (
+    'Network "Sharma_Home" at a4:91:b1:22:33:44 heard by node-1, node-2 and gw (1 of 3). '
+    "Fingerprint fp-9c41d2a7 on dev-77 in home-0042, bldg-12, campaign cmp-5. WPA2-PSK and "
+    "WPA3-SAE. At 10:15:02 it read -48 dBm, +11.9 ppm +/- 0.5, 97%."
+)
+DEVANAGARI_DIGITS = str.maketrans("0123456789", "०१२३४५६७८९")
+
+
+def _hyphen_mangler(t, target):
+    """Translates hyphenated identifiers the way the live service did: node-1 becomes नोड-1."""
+    t = re.sub(r"\bnode-", "नोड-", t)
+    t = re.sub(r"\bhome-", "होम-", t)
+    return f"[x] {t}"
+
+
+def _digit_transliterator(t, target):
+    return f"[x] {t}".translate(DEVANAGARI_DIGITS)
+
+
+def test_mask_round_trips_exactly_and_hides_every_protected_token():
+    for style in range(len(translate._STYLES)):
+        masked, originals = translate.mask(NOISY, style)
+        assert len(originals) == len(translate.protected_tokens(NOISY))  # each appears once in NOISY
+        assert set(originals.values()) >= {'"Sharma_Home"', "a4:91:b1:22:33:44", "node-1", "gw", "-48", "10:15:02"}
+        assert translate.unmask(masked, originals, style) == NOISY
+    masked, _ = translate.mask(NOISY, 0)
+    assert translate.protected_tokens(masked) == []
+
+
+def test_unmask_refuses_missing_duplicated_or_unknown_placeholders():
+    masked, originals = translate.mask("node-1 heard node-2", 0)
+    assert masked == "ZQXAA heard ZQXAB"
+    assert translate.unmask("ZQXAB ने ZQXAA सुना", originals) == "node-2 ने node-1 सुना"
+    assert translate.unmask("ZQXAA ने सुना", originals) is None
+    assert translate.unmask("ZQXAA ZQXAA ने ZQXAB सुना", originals) is None
+    assert translate.unmask("ZQXAA ZQXAC ने ZQXAB सुना", originals) is None
+    assert translate.unmask("ZQXAAB ने ZQXAB सुना", originals) is None  # not a placeholder any more
+    masked, originals = translate.mask("node-1 heard node-2", 1)
+    assert masked == "[[1]] heard [[2]]"
+    assert translate.unmask("[[ 2 ]] ने [[1]] सुना", originals, 1) == "node-2 ने node-1 सुना"
+
+
+def test_mask_skips_a_style_whose_placeholders_already_appear_in_the_text():
+    assert translate.mask("see ZQXAA and node-1", 0) is None
+    assert translate.mask("see [[1]] and node-1", 1) is None
+
+
+@pytest.mark.parametrize("fn", [_hyphen_mangler, _digit_transliterator, lambda t, target: f"[x] {t}"])
+def test_masked_translation_keeps_identifiers_exactly(seeded_store, fn):
+    # Without masking each of these would be withheld (or, for the well-behaved one, pass).
+    fake = FakeTranslator(fn)
+    client = app(seeded_store, fake)
+    en = english(client)
+    e = client.get(f"/v1/explain/{TWIN_ID}", params={"lang": "bn"}).json()
+    assert e["translation_withheld"] is False, e["withheld_reason"]
+    assert e["source"] == "machine_translation"
+    assert e["masking"] == translate.MASK_VERSION
+    for s in SECTIONS:
+        assert e[s] == f"[x] {en[s]}"
+    assert e["evidence"] == [f"[x] {line}" for line in en["evidence"]]
+    # The translator never saw an identifier or a number, and only the first placeholder style was used.
+    sent = " ".join(text for text, _ in fake.calls)
+    for token in ["node-1", "a4:91:b1:22:33:44", "fp-9c41d2a7", "Sharma_Home", "97", "-48"]:
+        assert token not in sent
+    assert "[[" not in sent
+
+
+def test_unmasked_text_would_have_been_withheld_by_these_translators(seeded_store):
+    text = _all_english(english(app(seeded_store, FakeTranslator())))
+    assert "node-1" in translate.missing_tokens(text, _hyphen_mangler(text, "bn-IN"))
+    assert "97" in translate.missing_tokens(text, _digit_transliterator(text, "bn-IN"))
+
+
+def _drop_first(pattern):
+    return lambda t, target: re.sub(pattern, "", f"[x] {t}", count=1)
+
+
+def _double_first(pattern):
+    return lambda t, target: re.sub(pattern, lambda m: m.group(0) + " " + m.group(0), f"[x] {t}", count=1)
+
+
+LETTER = r"ZQX[A-Z]{2}"
+BRACKET = r"\[\[\d+\]\]"
+
+
+@pytest.mark.parametrize("fn", [_drop_first(LETTER), _double_first(LETTER)])
+def test_missing_or_duplicated_placeholder_retries_with_brackets(seeded_store, fn):
+    fake = FakeTranslator(fn)
+    client = app(seeded_store, fake)
+    en = english(client)
+    e = client.get(f"/v1/explain/{TWIN_ID}", params={"lang": "pa"}).json()
+    assert e["translation_withheld"] is False, e["withheld_reason"]
+    assert e["what_happened"] == f"[x] {en['what_happened']}"
+    assert e["evidence"] == [f"[x] {line}" for line in en["evidence"]]
+    retries = [text for text, _ in fake.calls if "[[" in text]
+    pieces_with_tokens = [t for *_, t in translate._pieces(en) if translate.protected_tokens(t)]
+    assert len(retries) == len(pieces_with_tokens)  # one retry per piece, and only for those
+
+
+@pytest.mark.parametrize(
+    "fn",
+    [
+        _drop_first(f"{LETTER}|{BRACKET}"),
+        _double_first(f"{LETTER}|{BRACKET}"),
+        lambda t, target: _drop_first(LETTER)(t, target).translate(DEVANAGARI_DIGITS),
+    ],
+    ids=["dropped-twice", "duplicated-twice", "dropped-then-digits"],
+)
+def test_piece_failing_with_both_styles_is_withheld(seeded_store, fn):
+    fake = FakeTranslator(fn)
+    client = app(seeded_store, fake)
+    en = english(client)
+    e = client.get(f"/v1/explain/{TWIN_ID}", params={"lang": "gu"}).json()
+    _assert_withheld(e, en, "gu")
+    assert e["withheld_reason"].startswith("Machine translation withheld: these values did not come through unchanged:")
+    # each piece is tried at most twice
+    assert len(fake.calls) <= 2 * len(translate._pieces(en))
+
+
+def test_old_cached_withheld_result_is_not_reused(seeded_store):
+    stale = {"event_id": TWIN_ID, "translation_withheld": True, "withheld_reason": "old"}
+    seeded_store.put_translation(TWIN_ID, "bn", explain.TEMPLATE_VERSION, stale)
+    e = app(seeded_store, FakeTranslator()).get(f"/v1/explain/{TWIN_ID}", params={"lang": "bn"}).json()
+    assert e["translation_withheld"] is False
 
 
 def test_translator_failure_returns_english_and_is_not_cached(seeded_store):
