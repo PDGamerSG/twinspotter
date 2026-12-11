@@ -1281,6 +1281,34 @@ Short plan-action labels (all **new**; returned by the MCP tool `home_migration_
 | `set_wpa3_only` | Set WPA3-only | सिर्फ़ WPA3 करें | WPA3 மட்டும் என அமைக்கவும் |
 | `enable_transition_disable` | Turn on Transition Disable | ट्रांज़िशन डिसेबल चालू करें | டிரான்சிஷன் டிசேபிளை இயக்கவும் |
 
+## Explanation panel headings (for native-speaker review)
+
+Source: `dashboard/src/lib/explain-labels.ts` (`EXPLAIN_LABELS`); the table below is generated from
+that file. These are the fixed section headings and badge labels of the plain-language explanation
+panel on the dashboard's home page. When the explanation is in Hindi or Tamil (the template
+languages) the panel shows them in the same language; any machine-translated language keeps the
+English headings and its "Machine translated" label. The rest of the dashboard stays in English.
+
+**Native-speaker check.** Every Hindi and Tamil string below is **new** and was written without
+any native-speaker review. Until it is checked the English strings are the reference.
+
+| Key | English | Hindi | Tamil |
+|---|---|---|---|
+| `what_happened` | What happened | क्या हुआ | என்ன நடந்தது |
+| `what_it_means` | What it means | इसका क्या मतलब है | இதன் பொருள் |
+| `what_to_do` | What to do | क्या करें | என்ன செய்ய வேண்டும் |
+| `urgency` | How urgent | कितना ज़रूरी | எவ்வளவு அவசரம் |
+| `evidence` | Evidence | सबूत | ஆதாரம் |
+| `check_notes` | About these checks | इन जाँचों के बारे में | இந்தச் சரிபார்ப்புகள் பற்றி |
+| `fields_used` | Fields used: | इस्तेमाल किए गए फ़ील्ड: | பயன்படுத்திய புலங்கள்: |
+| `kind.alarm` | Alarm | अलार्म | அபாய எச்சரிக்கை |
+| `kind.warning` | Warning | चेतावनी | எச்சரிக்கை |
+| `kind.notice` | To confirm | पुष्टि करें | உறுதிசெய்யவும் |
+| `kind.info` | Info | जानकारी | தகவல் |
+| `severity.critical` | Critical | गंभीर | தீவிரம் |
+| `severity.warning` | Warning | चेतावनी | எச்சரிக்கை |
+| `severity.info` | Info | जानकारी | தகவல் |
+
 ## Household confirmation strings (for native-speaker review)
 
 Source: `twinspotter_cloud/household_text.py` (`SMS`, `TEXTS`); the table below is generated from

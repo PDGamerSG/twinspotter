@@ -40,6 +40,7 @@ import {
   type Incident,
   type Lang,
 } from "@/lib/api"
+import { explainLabels, kindLabelKey, severityLabelKey, type LabelLang } from "@/lib/explain-labels"
 import { ACTION_LABEL, CAP_LABEL, CHECK_LABEL, STATUS_ORDER, ago, fmtTime, fmtTimeSec, incidentLabel, pct } from "@/lib/format"
 import { usePageTitle } from "@/lib/use-page-title"
 import { cn } from "@/lib/utils"
@@ -329,6 +330,10 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
   const machineItems = machine.map((l) => ({ value: l.code, label: `${l.native_name} · ${l.name}` }))
   const isTemplate = LANGS.some((l) => l.value === lang)
   const e = ex.data
+  // headings follow a template language (en, hi, ta); a machine-translated explanation keeps English headings
+  const labels = explainLabels(e?.source === "template" ? e.lang : "en")
+  const t = labels.t
+  const local = labels.lang !== "en"
   return (
     <Card>
       <CardHeader>
@@ -393,17 +398,27 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
               </Alert>
             ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-display text-[20px] leading-tight">{e.title}</span>
-              {e.kind ? <KindBadge kind={e.kind} /> : <StatusBadge status={e.severity} />}
+              {/* Nunito has no Devanagari or Tamil: Hindi and Tamil titles use the sans stack (IBM Plex Sans
+                  Devanagari, Noto Sans Tamil) at a weight that is loaded */}
+              <span className={cn("text-[20px] leading-tight", local ? "font-sans font-medium" : "font-display")}>
+                {e.title}
+              </span>
+              <span lang={labels.lang} className="contents">
+                {e.kind ? (
+                  <KindBadge kind={e.kind} label={t[kindLabelKey(e.kind)]} />
+                ) : (
+                  <StatusBadge status={e.severity} label={t[severityLabelKey(e.severity)]} />
+                )}
+              </span>
               {e.source === "machine_translation" ? (
                 <Badge variant="outline" lang="en">
                   Machine translated
                 </Badge>
               ) : null}
             </div>
-            <Section heading="What happened">{e.what_happened}</Section>
-            <Section heading="What it means">{e.what_it_means}</Section>
-            <Section heading="What to do">{e.what_to_do}</Section>
+            <Section heading={t.what_happened} lang={labels.lang}>{e.what_happened}</Section>
+            <Section heading={t.what_it_means} lang={labels.lang}>{e.what_it_means}</Section>
+            <Section heading={t.what_to_do} lang={labels.lang}>{e.what_to_do}</Section>
             {e.steps.length ? (
               <ol className="flex list-decimal flex-col gap-1 rounded-2xl bg-muted py-3 pr-4 pl-8">
                 {e.steps.map((s) => (
@@ -411,11 +426,11 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
                 ))}
               </ol>
             ) : null}
-            <Section heading="How urgent">
+            <Section heading={t.urgency} lang={labels.lang}>
               <span className={e.kind === "alarm" ? "font-semibold text-critical" : "font-medium"}>{e.urgency}</span>
             </Section>
             {e.evidence.length ? (
-              <Section heading="Evidence">
+              <Section heading={t.evidence} lang={labels.lang}>
                 <ul className="flex flex-col gap-1">
                   {e.evidence.map((line) => (
                     <li key={line} className="border-l-2 border-signal/60 pl-3">
@@ -426,7 +441,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
               </Section>
             ) : null}
             {e.check_notes?.length ? (
-              <Section heading="About these checks">
+              <Section heading={t.check_notes} lang={labels.lang}>
                 <ul className="flex flex-col gap-1">
                   {e.check_notes.map((note) => (
                     <li key={note} className="border-l-2 border-foreground/15 pl-3 text-muted-foreground">
@@ -438,10 +453,12 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
             ) : null}
             <Separator />
             <span className="text-[12px] text-muted-foreground">
-              {e.source === "machine_translation"
-                ? "Machine translated from the English template; every identifier and number was checked to be unchanged. "
-                : ""}
-              Fields used: <Mono className="text-[11px]">{e.fields_used.join(", ")}</Mono>
+              {e.source === "machine_translation" ? (
+                <span lang="en">
+                  Machine translated from the English template; every identifier and number was checked to be unchanged.{" "}
+                </span>
+              ) : null}
+              <span lang={labels.lang}>{t.fields_used}</span> <Mono className="text-[11px]">{e.fields_used.join(", ")}</Mono>
             </span>
           </div>
         )}
@@ -450,10 +467,11 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
   )
 }
 
-function Section({ heading, children }: { heading: string; children: React.ReactNode }) {
+function Section({ heading, lang, children }: { heading: string; lang: LabelLang; children: React.ReactNode }) {
+  // Devanagari and Tamil faces are loaded at 400 and 500 only: 500 rather than a synthesised 600
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[12px] font-semibold text-muted-foreground" lang="en">
+      <span className={cn("text-[12px] text-muted-foreground", lang === "en" ? "font-semibold" : "font-medium")} lang={lang}>
         {heading}
       </span>
       <div>{children}</div>
