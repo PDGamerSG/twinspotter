@@ -433,6 +433,8 @@ def create_app(
     async def _contract_error(_: Request, exc: ContractError):
         return JSONResponse({"detail": exc.errors}, status_code=422)
 
+    from .whatif_routes import build_router as whatif_router  # migration what-if and dry-run USP plan
+    app.include_router(whatif_router(store, queries_for))
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
 

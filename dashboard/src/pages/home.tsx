@@ -6,6 +6,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { useFleetClock } from "@/components/app-shell"
 import { ApiError, Eyebrow, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
 import { AllowlistCard, TriageActions, TriageBadge } from "@/components/triage"
+import { MigrationWhatIfCard } from "@/components/migration-whatif"
 import {
   Combobox,
   ComboboxContent,
@@ -661,6 +662,7 @@ export function HomePage() {
         <DevicesCard home={h} />
         <PlanCard home={h} onExplain={select} />
       </div>
+      <MigrationWhatIfCard homeId={h.home_id} />
     </div>
   )
 }

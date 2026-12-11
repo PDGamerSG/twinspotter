@@ -184,6 +184,9 @@ scope for this prototype.
 | `GET /v1/triage` | `mode` (`global` or `session`), `session_scoped`, the session header name and lifetime, writes allowed per minute, and the actions in effect for this caller, newest first. |
 | `GET /v1/fleet/campaigns` | Campaigns, each with `confirmed`, `notice_events`, `distinct_ssids` and per home `notice_events` and `notice_only`. Parameters: `window_hours` (default 24), `min_homes` (default 2), `active_only`. |
 | `GET /v1/fleet/readiness` | Score distribution, security modes, device verdicts and the ranked device models that block WPA3-only. `limit` (default 20). |
+| `GET /v1/homes/{home_id}/whatif` | Migration what-if for the home's latest readiness report: per target (`current`, `wpa3_transition`, `wpa3_compatibility`, `wpa3_only`, `wifi7_mlo`) every device as `fine`, `degraded` or `blocked` with `missing` capabilities, `reason`, `confidence` and `notes`, the counts, `can_move` (no device blocked), the TR-181 `ModeEnabled` value, the rule, caveats and sources. `available: false` without a report; 404 for an unknown home. See "Migration what-if". |
+| `GET /v1/fleet/whatif` | Per target: `homes_ready` (zero blocked devices), `homes_one_blocker`, `homes_blocked_low_confidence_only`, `homes_already_on`, device counts, `devices_low_confidence` and the device models that block it (`limit`, default 10). Also the rules, caveats and sources. |
+| `GET /v1/homes/{home_id}/plan/usp` | Dry run: the home's migration plan (`target=plan`, default) or one what-if target as TR-369 USP `Set` operations on TR-181 parameters, with manual actions, the USP messages and the home's allowlist. `dry_run: true`, `sent: false` always. `access_point` (default 1) is the AccessPoint instance. See "Plan as USP operations". |
 | `GET /v1/explain/languages` | Languages offered for explanations: `en`, `hi`, `ta` always (fixed templates); `bn`, `te`, `mr`, `kn`, `ml`, `gu`, `pa`, `or` only when `SARVAM_API_KEY` is set (machine translation). |
 | `GET /v1/explain/{event_id}?lang=…` | Plain-language explanation. Fixed templates for `en`, `hi`, `ta`; machine translation for the others (see below). Every response carries `source` (`template` or `machine_translation`), `requested_lang` and `translation_withheld`. A machine-translated language without a key is a 422. |
 | `GET /v1/assistant/status` | Whether the operator assistant is on, the model, today's remaining questions, limits and three or four suggested questions drawn from the data. |
@@ -261,10 +264,114 @@ curl -s localhost:8787/v1/health      # {"status":"ok","events":7577,"replay":tr
 curl -s 'localhost:8787/v1/feed?limit=5'
 ```
 
+## Migration what-if (simulated data)
+
+"If this home's main network moved to configuration X, what happens to each device?" Computed in the cloud
+from each home's latest `readiness_report` (`twinspotter_cloud/whatif.py`); no contract change. Only `caps`,
+`wifi_gen`, `verdict` and the home's `security_mode` are read.
+
+| Target | TR-181 `ModeEnabled` | What the network offers |
+|---|---|---|
+| `current` | the home's mode today | baseline (`WPA2`, `WPA3-transition` or `WPA3`) |
+| `wpa3_transition` | `WPA3-Personal-Transition` | WPA2-PSK and SAE in one RSN element |
+| `wpa3_compatibility` | `WPA3-Personal-Compatibility` (TR-181 2.20) | WPA2-Personal in the RSN element, WPA3 in RSN Override elements |
+| `wpa3_only` | `WPA3-Personal` | SAE only, PMF required |
+| `wifi7_mlo` | `WPA3-Personal` | plus SAE-EXT-KEY (AKM 24), GCMP-256, PMF required and beacon protection, for multi-link |
+
+Each device is **fine** (joins and gets what the target offers it), **degraded** (joins with less: WPA2 instead
+of WPA3, or one link instead of multi-link) or **blocked** (cannot join), with the capabilities it lacks, a
+reason and a **confidence**: `high` when the rule and the observed capabilities settle it, `medium` when the
+rule rests on one vendor's reading or on capabilities the current network may hide, `low` when the deciding
+fact cannot be observed.
+
+Rules:
+
+1. **WPA3-only.** No `sae` or no `pmf_capable`: blocked. Otherwise fine. A device that announced SAE and PMF
+   capability but did not ask for PMF itself (edge verdict `needs_transition`) still joins: WPA3-Personal needs
+   the client to be PMF capable (TR-181: in WPA3 modes `MFPConfig` "MUST be set to Required"; hostapd: SAE
+   stations "are required to negotiate MFP"). In the showcase data such devices are associated in WPA3-only
+   homes. This is why the what-if's WPA3-only count (23 of 134 homes on the showcase week) is higher than
+   `homes_ready_for_wpa3_only` (3), which needs every device `wpa3_ready`.
+2. **Transition.** SAE + PMF devices use SAE (fine); the rest join with WPA2-PSK (degraded). hostapd notes that
+   some deployed clients "may fail to connect" when an AP uses a transition mode; for a device only ever seen on
+   a WPA2 network this is unverified (confidence medium).
+3. **Compatibility Mode.** The RSN element carries WPA2-Personal and RSN Override elements carry WPA3 (hostapd
+   `rsn_override_*`). Devices without SAE join with WPA2-PSK (degraded, confidence medium: CableLabs reports some
+   legacy clients still misread new elements). WPA3-capable devices get WPA3 only if they support RSN Override;
+   CableLabs says clients without it connect in "Wi-Fi 6 mode" with WPA2-Personal. RSN Override support is not in
+   the contract's `caps`, so these devices are **degraded with confidence low**: they may be fine. Adding an
+   `rsno` capability would be a contract change and is left for later; how a client signals RSN Override support
+   in its association request was not verified.
+4. **Wi-Fi 7 (MLO).** Rule 1 first. A Wi-Fi 7 client (`wifi_gen` 7 or `mlo`) needs `sae_ext_key`, `gcmp256`,
+   `beacon_protection` and `mlo` for multi-link; lacking any, it joins with SAE on one link (degraded, confidence
+   medium). Source: Cisco's WPA3 deployment guide ("WPA3 Requirements in Wi-Fi 7": SAE-EXT-KEY, GCMP-256, PMF and
+   beacon protection mandatory; a client that does not meet them is rejected for MLO) and hostapd's example Wi-Fi 7
+   override set. That is one vendor's reading; an association request also shows AKM 24 and GCMP-256 only if the
+   current network offers them. Wi-Fi 6 and older SAE + PMF clients are fine (the AP keeps AKM 8 next to AKM 24:
+   TR-181 `SAEGroupDependantHashEnable` = `Transition`). With Compatibility Mode on a Wi-Fi 7 network, devices
+   blocked here would join with WPA2 instead (see rule 3).
+5. **Visibility.** An association request shows only what the client chose from what the network offered
+   (edge `readiness.py`). In a WPA2-only home SAE is not offered, so `sae` false means "not visible": WPA3 targets
+   mark such devices blocked with confidence low, and say so when the device announced SAE hash-to-element.
+
+Every response carries `simulated: true`, the rules, caveats and sources. Real devices sometimes misreport or
+mishandle WPA3 signalling (CableLabs' point), so the what-if is a planning aid: test on a few homes first.
+Transition Disable stays the plan's last step.
+
+## Plan as USP operations (dry run)
+
+`GET /v1/homes/{home_id}/plan/usp` (`twinspotter_cloud/usp.py`) renders the home's plan as the TR-369 USP
+`Set` operations a controller would send to the gateway's USP agent. **Nothing is sent anywhere**: every response
+has `dry_run: true` and `sent: false`, and the mapping has not been tested against a USP agent.
+
+| Plan step | Object | Parameter = value | In TR-181 since |
+|---|---|---|---|
+| `require_pmf` | `Device.WiFi.AccessPoint.{i}.Security.` | `MFPConfig` = `Required` | 2.11 |
+| `set_wpa3_only` | same | `ModeEnabled` = `WPA3-Personal` | 2.0 |
+| `enable_transition_disable` | same | `TransitionDisableIndication` = `true` | 2.16 |
+| `move_to_iot_network` | none | manual action: a second `Device.WiFi.SSID.{i}.` / `AccessPoint.{i}.` with `WPA2-Personal`, and each device re-joined to it | |
+
+`target=wpa3_transition|wpa3_compatibility|wpa3_only|wifi7_mlo` renders that configuration instead:
+`ModeEnabled`, `MFPConfig` = `Required` for WPA3-Personal, `TransitionDisableIndication` = `false` for the
+transition and compatibility modes (the TR-181 default is `true`; Cisco advises enabling it only when
+necessary), and for Wi-Fi 7 `SAEGroupDependantHashEnable` = `Transition` (AKM 8 and AKM 24) and
+`EncryptionMode` = `CCMP-128,GCMP-256` (values added in 2.22). Beacon protection has no parameter in
+`Device.WiFi.AccessPoint.{i}.Security.` in 2.22 and multi-link set-up (`Device.WiFi.APMLD.{i}.`) is out of scope;
+both come back as manual actions. `target=current` changes nothing.
+
+- Each operation: `seq`, `op` (`Set`), `obj_path`, `param`, `value` (a string, as in the USP schema), `required`,
+  `step` and `action` it implements, `since` (TR-181 version) and a `note`. Every operation is checked against a
+  list of parameters and allowed values copied from TR-181 2.22 (`TR181_PARAMETERS`); a test fails on an unknown
+  path or value.
+- `usp_messages`: one USP message per plan step in plan order, in the protobuf JSON field names of TR-369
+  (`header {msg_id, msg_type: SET}`, `body.request.set {allow_partial: false, update_objs [{obj_path,
+  param_settings [{param, value, required}]}]}`).
+- `AccessPoint` instance `1` is assumed to be the main network (`access_point=` to change it); a controller
+  resolves the real instances (often one per band) from `AccessPoint.{i}.SSIDReference` first. Passphrases
+  (`SAEPassphrase`, `KeyPassphrase`) are secured parameters and are never part of the output.
+- `allowlist`: the home's `known_neighbours` (see "Triage and the allowlist"). TR-181 has no standard parameter
+  for it, so it is carried next to the operations for the TwinSpotter container's configuration, not as a `Set`.
+
+### Sources (read 11 Dec 2026)
+
+- Broadband Forum TR-181 Device:2.22 Wi-Fi model (`ModesSupported`, `ModeEnabled`, `MFPConfig`,
+  `SAEGroupDependantHashEnable`, `EncryptionMode`, `TransitionDisableIndication`):
+  https://github.com/BroadbandForum/device-data-model/blob/master/device2/tr-181-2-wifi-base.xml
+- TR-369 USP message schema (`Set`, `UpdateObject`, `UpdateParamSetting`):
+  https://github.com/BroadbandForum/usp/blob/master/specification/usp-msg-1-4.proto
+- hostapd reference configuration (RSN override, `transition_disable`, `beacon_prot`, `sae_require_mfp`):
+  https://git.w1.fi/cgit/hostap/plain/hostapd/hostapd.conf
+- CableLabs, Wi-Fi 7 and WPA3 security compatibility (18 Aug 2026):
+  https://www.cablelabs.com/blog/wi-fi-7-wpa3-security-compatibility-device-manufacturers
+- Cisco, WPA3 Deployment Guide:
+  https://www.cisco.com/c/en/us/products/collateral/wireless/catalyst-9100ax-access-points/wpa3-dep-guide-og.html
+- Not read: the Wi-Fi Alliance WPA3 Specification itself (the download needs a sign-in). That RSN Overriding
+  arrived in v3.4 comes from secondary sources.
+
 ## Operator assistant
 
 A language-model operator assistant on the Claude API (`twinspotter_cloud/assistant.py`).
-It runs a tool-use loop inside the API process. Its tools are the MCP server's six tools,
+It runs a tool-use loop inside the API process. Its tools are the MCP server's nine tools,
 listed and called in-process (`MCPServer.list_tools()` / `call_tool()`), so the assistant
 and the MCP interface share one definition and one implementation. Every tool only reads.
 
@@ -362,6 +469,9 @@ Client configuration (any MCP host that launches stdio servers):
 | `home_migration_plan` | `home_id`, `lang` | Score, mode, blocking devices with missing capabilities, ordered steps, the steps as text and short step labels |
 | `fleet_readiness` | `limit` | Score distribution, security modes, device verdicts and the ranked blocking device models |
 | `fleet_summary` | none | Headline figures: homes, open incidents, open notices and homes to confirm, active confirmed and unconfirmed campaigns, readiness |
+| `home_migration_whatif` | `home_id`, `target` (optional) | The what-if of `GET /v1/homes/{id}/whatif`, for every target or one |
+| `fleet_migration_whatif` | `limit` | The fleet what-if of `GET /v1/fleet/whatif` |
+| `home_usp_plan` | `home_id`, `target` (`plan` or a what-if target) | The dry-run USP operations of `GET /v1/homes/{id}/plan/usp` |
 
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
 The tools read triage state and allowlists but cannot write them: there is no triage tool,
@@ -370,7 +480,7 @@ The MCP SDK used is `mcp` 2.x (`MCPServer`).
 
 ## Remote MCP (streamable HTTP)
 
-The API serves the same six read-only tools at `/mcp` (streamable HTTP, stateless, JSON
+The API serves the same nine read-only tools at `/mcp` (streamable HTTP, stateless, JSON
 responses). On the hosted demo that is `https://twinspotter.pallabdas.me/mcp`, over the
 simulated fleet. There is no ingest tool, and no authentication because nothing can be
 changed. Each client address (the proxy's `X-Forwarded-For` entry) may send 60 requests a
@@ -423,7 +533,10 @@ of later notices, the allowlist shape and its use by the edge home state, alarms
 revoke an allowlist entry, bad requests, session-scoped writes in read-only mode with expiry
 and caps, the per-client write limit, triage in the MCP tools), the live replay (time shifting, looping with fresh IDs, the
 contract check on replayed events, retention and the row cap, the health flag), the
-event feed, the operator assistant and machine translation.
+event feed, the migration what-if (six device profiles against every target, the visibility rule in WPA2
+homes, fleet totals equal to the sum of home results), the dry-run USP plan (parameter mapping, manual actions,
+the USP message shape, every path checked against the TR-181 list), the what-if MCP tools, the operator assistant
+and machine translation.
 
 No test calls a real API. The assistant tests inject a fake Claude client (single tool,
 several tools in one turn and across turns, tool errors, the turn cap, request shape,

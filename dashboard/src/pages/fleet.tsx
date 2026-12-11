@@ -6,6 +6,7 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { Link, useNavigate } from "react-router"
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "recharts"
 
+import { FleetWhatIfCard } from "@/components/migration-whatif"
 import { useFleetClock } from "@/components/app-shell"
 import { FEED_LIMIT, LiveIndicator, feedLabel, useLiveData } from "@/components/live"
 import { ApiError, Eyebrow, KindBadge, Mono, PageHeader, PageSkeleton, StatusBadge } from "@/components/status"
@@ -621,6 +622,7 @@ export function FleetPage() {
         <div className="flex min-w-0 flex-col gap-4 xl:col-span-8">
           <HomesTable homes={homes.data.homes} clock={clock} />
           <BlockingModels data={readiness.data} />
+          <FleetWhatIfCard />
           <ReadinessChart data={readiness.data} />
         </div>
         <div className="flex min-w-0 flex-col gap-4 xl:col-span-4">
