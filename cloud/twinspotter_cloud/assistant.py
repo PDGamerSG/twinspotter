@@ -12,6 +12,7 @@ request cap kept in SQLite so a restart does not reset it.
 
 from __future__ import annotations
 
+import os
 import json
 import threading
 import time
@@ -137,8 +138,18 @@ class RateLimiter:
 
 
 def client_key(headers: dict[str, str], peer: str | None) -> str:
-    """Client address for rate limiting. Behind a proxy the last X-Forwarded-For entry is the one the
-    proxy added; earlier entries come from the client and can be forged."""
+    """Client address for rate limiting.
+
+    When ``TWINSPOTTER_CLIENT_IP_HEADER`` names a header that the deployment's edge proxy sets and
+    overwrites (for example ``cf-connecting-ip`` behind Cloudflare, as on Render), that header is the
+    client. Otherwise the last X-Forwarded-For entry is used: it is the one the nearest proxy added,
+    while earlier entries come from the client and can be forged. Without a proxy, the peer address.
+    """
+    trusted = os.environ.get("TWINSPOTTER_CLIENT_IP_HEADER", "").strip().lower()
+    if trusted:
+        value = headers.get(trusted, "").strip()
+        if value:
+            return value.split(",")[0].strip()
     fwd = headers.get("x-forwarded-for", "")
     if fwd.strip():
         return fwd.split(",")[-1].strip()
