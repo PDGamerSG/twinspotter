@@ -166,6 +166,79 @@ writes and `demo visitor` for session writes. A real deployment would put the wr
 behind the operator's single sign-on and record the signed-in user as `actor`; that is out of
 scope for this prototype.
 
+## Household confirmation
+
+A notice is a question, and the person at home usually knows the answer: did they or a
+neighbour set up a new router with the home's network name? The benign stress runs in the
+benchmark raised 134 to 264 notices each: usually a real new neighbour, sometimes a passive
+twin. Household confirmation
+lets the operator put that one question to the household instead of answering every notice
+itself. Code: `twinspotter_cloud/household.py` (routes, storage, MCP tool) and
+`twinspotter_cloud/household_text.py` (strings); dashboard page `/h/:token`.
+
+**Nothing is sent.** The service sends no SMS, app notification or e-mail. Issuing a link returns
+the message text for the operator to copy into its own SMS gateway or app, and every response
+says `sent: false`. This is a design for "the operator's app or SMS", not an integration with any
+product.
+
+| Method and path | What it does |
+|---|---|
+| `POST /v1/incidents/{event_id}/household` | Issue a household prompt for one open notice. Returns `token`, `path` (`/h/<token>`), `link`, `issued_at`, `expires_at`, `messages` (`en`, `hi`, `ta`: `text`, `chars`, `limit`, `encoding`, `segments`), `sent: false` and `sent_note`. 404 unknown event, 422 not a notice, 409 a notice that is closed (known neighbour or resolved) or escalated (its BSSID raised an alarm here), 429 over the per-client limit. |
+| `GET /v1/household/{token}?lang=en\|hi\|ta` | What the household page shows: the question with the network name, the three answers, the context line, safety advice, the answer state (`status`, `answer`, `outcome`, `result`) and `alarm` (the BSSID has raised an alarm in the home). No home id, BSSID, event id, building or operator data. 404 unknown or replaced token, 410 expired link or a notice no longer stored; both still carry the page strings (`texts.error`) in the chosen language. |
+| `POST /v1/household/{token}/answer` | Body `{answer, lang?}` with `answer` one of `yes_known`, `no_not_ours`, `not_sure`. Returns the page as above. 409 after a final answer, 422 bad body, 429 over the limit. |
+| `GET /v1/household?home_id=` | Answer state of the prompts this caller can see (never the tokens): per notice `status` (`awaiting`, `answered`, `expired`), `answer`, `outcome`, times and the incident's triage state, with the counts below. |
+| `GET /v1/household/summary` | Fleet counts: `awaiting`, `answered`, `expired`, `by_answer`, `alarm_overrides`, `household_says_unknown` and `queue` (open notices the household does not know, for the operator). |
+
+**The link.** The token is 16 random bytes (`secrets.token_urlsafe`, 22 characters). The server
+stores only its SHA-256 hash, so the link is shown once, when it is issued; issuing a new link
+for the same notice replaces the old one, which then returns 404. One token covers one notice.
+The link carries nothing else: no event id, home id, BSSID or personal data. It expires after
+72 hours (`TWINSPOTTER_HOUSEHOLD_TTL_H`). Its origin is `TWINSPOTTER_PUBLIC_URL` when set,
+otherwise the browser's `Origin`, otherwise the API's own address.
+
+**What each answer does.**
+
+| Answer | Effect | `outcome` |
+|---|---|---|
+| `yes_known` ("Yes, it's ours or a neighbour's") | The notice is triaged `known_neighbour` with actor `household`, so its BSSID joins the home's allowlist and the notice closes. | `allowlisted` |
+| `yes_known`, but the BSSID has raised an alarm in this home | Nothing is allowlisted: an alarm overrides the allowlist. The page says so and tells the household not to join the network. A household that was talked into saying yes cannot silence an alarm, and an alarm that arrives after a yes revokes the entry (the existing triage rule). | `alarm_overrides` |
+| `yes_known` on a notice the operator already closed | Recorded only. | `already_closed` |
+| `no_not_ours` ("No, I don't know it") | The notice stays open and counted, flagged for the operator as "household says unknown" (badge on the home page, `queue` in the summary, the fleet page card). It is a flag, not an alarm: home status, `open_incidents` and the alarm count do not change. | `flagged` |
+| `not_sure` | Recorded; the notice stays open. The household can answer again from the same link while it is valid. | `recorded` |
+
+`yes_known` and `no_not_ours` are final for a link (409 after them); the operator can issue a new
+link. The operator's own triage still works as before and can override the household's answer.
+
+**On the public demo (read-only mode).** Links and answers are kept per browser session like
+triage writes: in memory, keyed by the `X-TwinSpotter-Session` header, gone an hour after the
+session's last request. A visitor can issue a link on a home page and open it in the same browser
+to answer as the household; another browser gets a 404 for that link. A "yes" lands in the
+visitor's session triage, so only that visitor sees the allowlist change. Nothing is written to
+the database, other visitors, the MCP tools and the assistant see nothing, and issuing and
+answering are limited to `TWINSPOTTER_HOUSEHOLD_PER_MINUTE` (default 30) per client address
+(429 with `Retry-After` above that). Without read-only mode prompts are stored in the
+`household_prompts` table and answers are global, like triage.
+
+**MCP.** The read-only tool `household_answers` (optional `home_id`) returns the global answer
+state of every notice put to a household, the counts and the operator queue. Links are never
+returned.
+
+**Contract.** Unchanged. Prompts and answers are not contract events; a household "yes" is an
+ordinary triage row, and the gateway-facing allowlist keeps its `known_neighbours` shape.
+
+**SMS length.** English must fit one GSM-7 segment: at most 160 characters, link included, using
+only GSM-7 characters. Hindi and Tamil need UCS-2, where one segment holds 70 characters and a
+concatenated message 67 per segment; the limit used is three segments, 201 UTF-16 code units.
+A network name that would push a message over its limit is shortened with "..." and the link is
+never cut. With a 32-character network name and the demo's link, the English message is 159
+characters and the Tamil one 201.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TWINSPOTTER_HOUSEHOLD_TTL_H` | `72` | Hours a household link stays valid |
+| `TWINSPOTTER_HOUSEHOLD_PER_MINUTE` | `30` | Household link issues and answers per client address per minute (429 above) |
+| `TWINSPOTTER_PUBLIC_URL` | unset | Origin used in household links (for example `https://twinspotter.pallabdas.me`) |
+
 ## Run the API (port 8787)
 
 ```bash
@@ -820,3 +893,42 @@ Short plan-action labels (all **new**; returned by the MCP tool `home_migration_
 | `require_pmf` | Require PMF | PMF ज़रूरी करें | PMF-ஐ கட்டாயமாக்கவும் |
 | `set_wpa3_only` | Set WPA3-only | सिर्फ़ WPA3 करें | WPA3 மட்டும் என அமைக்கவும் |
 | `enable_transition_disable` | Turn on Transition Disable | ट्रांज़िशन डिसेबल चालू करें | டிரான்சிஷன் டிசேபிளை இயக்கவும் |
+
+## Household confirmation strings (for native-speaker review)
+
+Source: `twinspotter_cloud/household_text.py` (`SMS`, `TEXTS`); the table below is generated from
+that file. `{ssid}` is the network name, `{link}` the household link, `{when}` the expiry time
+and `{answer}` the chosen answer. No address, building, home id, BSSID or neighbour's name is
+ever filled in.
+
+**Native-speaker check.** Every Hindi and Tamil string below is **new** and was written without
+any native-speaker review. They should be checked before any household sees them; until then
+the English strings are the reference.
+
+| Key | English | Hindi | Tamil |
+|---|---|---|---|
+| `sms` | Wi-Fi check: new network "{ssid}" near you. Yours or a neighbour's? Answer: {link} | वाई-फ़ाई जाँच: आपके पास "{ssid}" नाम का नया नेटवर्क दिखा। क्या यह आपका या पड़ोसी का है? जवाब दें: {link} | வைஃபை சரிபார்ப்பு: உங்கள் அருகே "{ssid}" என்ற புதிய நெட்வொர்க் தோன்றியது. இது உங்களுடையதா, அண்டை வீட்டாருடையதா? பதில்: {link} |
+| `title` | Wi-Fi check | वाई-फ़ाई जाँच | வைஃபை சரிபார்ப்பு |
+| `question` | Did you or a neighbour set up a new Wi-Fi network called "{ssid}"? | क्या आपने या किसी पड़ोसी ने "{ssid}" नाम का नया वाई-फ़ाई नेटवर्क लगाया है? | "{ssid}" என்ற புதிய வைஃபை நெட்வொர்க்கை நீங்களோ அண்டை வீட்டாரோ அமைத்தீர்களா? |
+| `context` | Your home Wi-Fi saw a new network with the same name as yours. Usually it is a neighbour's new router. Sometimes it is a copy set up to trick your devices. | आपके घर के वाई-फ़ाई ने आपके नेटवर्क के नाम वाला एक नया नेटवर्क देखा। ज़्यादातर यह किसी पड़ोसी का नया राउटर होता है। कभी-कभी यह आपके उपकरणों को धोखा देने के लिए बनाई गई नकल होती है। | உங்கள் வீட்டு வைஃபை, உங்கள் நெட்வொர்க்கின் அதே பெயரில் ஒரு புதிய நெட்வொர்க்கைக் கண்டது. பெரும்பாலும் இது அண்டை வீட்டாரின் புதிய ரூட்டர். சில நேரங்களில் இது உங்கள் சாதனங்களை ஏமாற்ற அமைக்கப்பட்ட நகல். |
+| `answer.yes_known` | Yes, it's ours or a neighbour's | हाँ, यह हमारा या किसी पड़ोसी का है | ஆம், இது எங்களுடையது அல்லது அண்டை வீட்டாருடையது |
+| `answer.no_not_ours` | No, I don't know it | नहीं, मुझे इसके बारे में नहीं पता | இல்லை, எனக்கு இது தெரியாது |
+| `answer.not_sure` | Not sure | पक्का नहीं पता | உறுதியாகத் தெரியவில்லை |
+| `safety_title` | Stay safe | सुरक्षित रहें | பாதுகாப்பாக இருங்கள் |
+| `safety.1` | Don't join a Wi-Fi network you don't recognise. | जिस वाई-फ़ाई नेटवर्क को आप नहीं पहचानते, उससे न जुड़ें। | உங்களுக்குத் தெரியாத வைஃபை நெட்வொர்க்கில் இணைய வேண்டாம். |
+| `safety.2` | Never type your Wi-Fi password on a page that asks for it. This page will never ask. | किसी भी पेज पर अपना वाई-फ़ाई पासवर्ड न डालें। यह पेज कभी पासवर्ड नहीं माँगेगा। | எந்தப் பக்கத்திலும் உங்கள் வைஃபை கடவுச்சொல்லை உள்ளிட வேண்டாம். இந்தப் பக்கம் ஒருபோதும் கடவுச்சொல் கேட்காது. |
+| `safety.3` | Your devices should only join the network they already know. | आपके उपकरण सिर्फ़ उसी नेटवर्क से जुड़ें जो उनमें पहले से सेव है। | உங்கள் சாதனங்கள் ஏற்கெனவே சேமித்த நெட்வொர்க்கில் மட்டும் இணையட்டும். |
+| `result.allowlisted` | Thank you. It is now marked as known, so you will not be asked about it again. | धन्यवाद। इसे अब जाना-पहचाना नेटवर्क चिह्नित कर दिया गया है, इसलिए इसके बारे में फिर नहीं पूछा जाएगा। | நன்றி. இது இப்போது தெரிந்த நெட்வொர்க் எனக் குறிக்கப்பட்டது, எனவே இதைப் பற்றி மீண்டும் கேட்க மாட்டோம். |
+| `result.alarm_overrides` | Thank you. This network has already set off an alarm at your home, so it cannot be marked as known. Your internet provider will look into it. Do not join it. | धन्यवाद। यह नेटवर्क आपके घर पर पहले ही अलार्म दे चुका है, इसलिए इसे जाना-पहचाना नहीं माना जा सकता। आपका इंटरनेट प्रदाता इसकी जाँच करेगा। इससे न जुड़ें। | நன்றி. இந்த நெட்வொர்க் ஏற்கெனவே உங்கள் வீட்டில் எச்சரிக்கையை எழுப்பியுள்ளது, எனவே இதைத் தெரிந்த நெட்வொர்க் எனக் குறிக்க முடியாது. உங்கள் இணைய சேவை வழங்குநர் இதைச் சரிபார்ப்பார். இதில் இணைய வேண்டாம். |
+| `result.flagged` | Thank you. We have passed this to your internet provider to check. Do not join it. | धन्यवाद। हमने इसे जाँच के लिए आपके इंटरनेट प्रदाता को भेज दिया है। इससे न जुड़ें। | நன்றி. இதைச் சரிபார்க்க உங்கள் இணைய சேவை வழங்குநருக்கு அனுப்பியுள்ளோம். இதில் இணைய வேண்டாம். |
+| `result.recorded` | Thank you. Nothing changes for now. Do not join it. If you find out, you can answer again from this link. | धन्यवाद। अभी कुछ नहीं बदला है। इससे न जुड़ें। पता चलने पर आप इसी लिंक से फिर जवाब दे सकते हैं। | நன்றி. இப்போதைக்கு எதுவும் மாறவில்லை. இதில் இணைய வேண்டாம். தெரிந்தால், இதே இணைப்பிலிருந்து மீண்டும் பதில் அளிக்கலாம். |
+| `result.already_closed` | Thank you. Your internet provider has already dealt with this network. | धन्यवाद। आपका इंटरनेट प्रदाता इस नेटवर्क पर पहले ही कार्रवाई कर चुका है। | நன்றி. உங்கள் இணைய சேவை வழங்குநர் இந்த நெட்வொர்க்கைப் பற்றி ஏற்கெனவே நடவடிக்கை எடுத்துவிட்டார். |
+| `alarm_note` | This network has set off an alarm at your home. Do not join it. A "yes" cannot mark it as known. | इस नेटवर्क ने आपके घर पर अलार्म दिया है। इससे न जुड़ें। "हाँ" कहने से इसे जाना-पहचाना नहीं माना जाएगा। | இந்த நெட்வொர்க் உங்கள் வீட்டில் எச்சரிக்கையை எழுப்பியுள்ளது. இதில் இணைய வேண்டாம். "ஆம்" என்று சொன்னாலும் இது தெரிந்த நெட்வொர்க் எனக் குறிக்கப்படாது. |
+| `you_answered` | You answered: {answer} | आपका जवाब: {answer} | உங்கள் பதில்: {answer} |
+| `expires` | This link works until {when} UTC. | यह लिंक {when} UTC तक काम करेगा। | இந்த இணைப்பு {when} UTC வரை செயல்படும். |
+| `privacy` | This page asks for no personal details and needs no login. | यह पेज आपकी कोई निजी जानकारी नहीं माँगता और इसके लिए लॉग-इन की ज़रूरत नहीं है। | இந்தப் பக்கம் உங்கள் தனிப்பட்ட விவரங்கள் எதையும் கேட்காது, உள்நுழைவும் தேவையில்லை. |
+| `demo` | Demo with simulated data. No message was sent. | सिम्युलेटेड डेटा वाला डेमो। कोई संदेश नहीं भेजा गया। | உருவகப்படுத்தப்பட்ட தரவுடன் கூடிய டெமோ. எந்தச் செய்தியும் அனுப்பப்படவில்லை. |
+| `language` | Language | भाषा | மொழி |
+| `error.expired` | This link has expired. Ask your internet provider for a new one if you still need to answer. | इस लिंक की समय-सीमा खत्म हो गई है। अगर आपको अभी भी जवाब देना है, तो अपने इंटरनेट प्रदाता से नया लिंक माँगें। | இந்த இணைப்பின் காலம் முடிந்துவிட்டது. இன்னும் பதில் அளிக்க வேண்டுமானால், உங்கள் இணைய சேவை வழங்குநரிடம் புதிய இணைப்பைக் கேளுங்கள். |
+| `error.unknown` | This link is not valid. It may have been replaced by a newer one. | यह लिंक मान्य नहीं है। हो सकता है इसकी जगह नया लिंक भेजा गया हो। | இந்த இணைப்பு செல்லாது. இதற்குப் பதிலாகப் புதிய இணைப்பு அனுப்பப்பட்டிருக்கலாம். |
+| `error.gone` | This network is no longer in your provider's records. There is nothing to answer. | यह नेटवर्क अब आपके प्रदाता के रिकॉर्ड में नहीं है। जवाब देने के लिए कुछ नहीं है। | இந்த நெட்வொர்க் இப்போது உங்கள் வழங்குநரின் பதிவுகளில் இல்லை. பதில் அளிக்க எதுவும் இல்லை. |
