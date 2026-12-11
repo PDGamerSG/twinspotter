@@ -158,6 +158,62 @@ A gateway emits one heartbeat an hour plus its incidents and readiness reports, 
 At the default cap (8 MB of event JSON) the spool file stays near 12 MB for the demo mix. SQLite keeps freed pages
 for reuse, so the file does not shrink after a drain; it does not grow past the cap either.
 
+## Running from the TR-181 data model
+
+An ISP controller already reads the gateway's TR-181 data model over TR-369 (USP). Two parts of it are enough for
+Ready and for the notice tier, so these can run from data the controller already collects, with no new software on
+the gateway. The frame-level checks still need the engine above.
+
+```sh
+python -m twinspotter_edge tr181 --home home.json --snapshot snap.json --state tr181-state.json --out events.jsonl
+python -m twinspotter_edge tr181 ... --uplink https://fleet.example --spool /var/lib/twinspotter/spool.db
+python -m twinspotter_edge tr181 ... --learn      # record the same-name networks in this scan, raise nothing
+```
+
+`--home` is the same home configuration as above (`ssid`, `security_mode` and `aps` become optional: the snapshot
+supplies them). `--state` keeps the BSSIDs that already raised a notice, so a notice comes once per BSSID
+across snapshots. The uplink options are those of `run`. Every event is checked against the contract.
+
+Data model: TR-181 Issue 2 Amendment 22 (`Device:2.22`, published 2026-11-09). Names, types and enumerations were
+checked against `tr-181-2-22-0-usp-full.xml` in
+[BroadbandForum/usp-data-models](https://github.com/BroadbandForum/usp-data-models)
+(<https://usp-data-models.broadband-forum.org/>) and the WiFi components in
+[BroadbandForum/device-data-model](https://github.com/BroadbandForum/device-data-model) (`device2/tr-181-2-wifi-*.xml`).
+
+| What | TR-181 parameters | Becomes |
+|---|---|---|
+| Client capabilities | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.ClientCapabilities` (base64 body of the client's latest (re)association request; hex accepted too) and `.MACAddress`; the parent `BSS.{i}.BSSID` and `.SSID` | Device entries of a `readiness_report`, parsed by the same code as captured frames; device IDs hashed as on the frame path |
+| Security mode | `Device.WiFi.AccessPoint.{i}.Security.ModeEnabled` of the access point whose `SSIDReference` names the home SSID | `security_mode`: `WPA2-Personal` and `WPA-WPA2-Personal` to `WPA2`; `WPA3-Personal-Transition` and `WPA3-Personal-Compatibility` to `WPA3-transition`; `WPA3-Personal` to `WPA3`. Other values have no contract mode: the home configuration's is used, or no report |
+| Plan steps already done | `Security.MFPConfig` = `Required`; `Security.TransitionDisableIndication` = `true` | `require_pmf` or `enable_transition_disable` left out of the plan |
+| The home's BSSIDs | `Device.WiFi.SSID.{i}.BSSID`, `.MACAddress`; `DataElements...BSS.{i}.BSSID` (mesh nodes); `aps` in the home configuration | Never a notice |
+| Neighbouring networks | `Device.WiFi.NeighboringWiFiDiagnostic()` output (`Status`, `Result.{i}.SSID`, `.BSSID`, `.SignalStrength`, `.SecurityModeEnabled`, `.EncryptionMode`); the CWMP object `Device.WiFi.NeighboringWiFiDiagnostic.Result.{i}.` is read the same way | A notice (`twin_detected`, `warning`, `bssid_cloned` false, check `new_same_ssid_bssid`) for a BSSID with the home SSID that is not the home's, not in `known_neighbours`, at or above the notice gate (`notice_rssi_min`, -80 dBm), once per BSSID |
+| Harmful security in the scan | The same results | No alarm. The notice also carries an `rsn_downgrade` evidence item (weight 0.7) when that network is open, WEP, WPA without RSN, TKIP only, or has no SAE when the home is WPA3-only (the frame path's `is_harmful_downgrade` rule), at or above `imp_rssi_min` (-73 dBm), as the frame path's notice does. A home BSSID seen with such security is only logged |
+
+A snapshot can be a flat parameter map (as a USP Get response lists it), nested objects
+(`{"Device": {"WiFi": {"SSID": {"1": {...}}}}}`), a USP GetResp body (`requested_path_results`), or carry the
+diagnostic's output arguments under `Device.WiFi.NeighboringWiFiDiagnostic()` with relative keys (`Result.1.SSID`), as
+a USP OperateResp returns them. An optional top-level `collected_at` (ISO 8601 or epoch seconds) is the event time.
+A scan whose `Status` is not `Complete` is ignored (the standard says its results are then indeterminate). Samples:
+`edge/tests/fixtures/tr181/` (made by `edge/scripts/make_tr181_fixtures.py`).
+
+What it covers: Ready (the same verdicts and home score as the frame path for the same association requests, checked
+in the tests on the simulator's device profiles and on simulated homes) and notices, with harmful security shown as
+evidence on the notice.
+
+What it cannot do: TR-181 data alone never raises an alarm, only notices. A scan result summarises beacons; it carries
+no frames. So the frame-level twin checks (sequence numbers, clocks, signal geometry, element copies), spoofed
+deauthentication and client capture are not possible from TR-181 data, and those are the evidence of harm an alarm
+needs. Even an open copy of the home network is a notice here: on the evaluated frame path `rsn_downgrade` alone
+(0.7) stays below `theta_alarm` (0.75) and `theta_downgrade` (0.8) and needs a second item of evidence, which a scan
+cannot supply, so the two paths agree. Other differences from the frame path: there is no learning window
+unless `--learn` is used on a first snapshot. `attacker_fp` is built without beacon elements, so it does not match the
+frame path's fingerprint for the same transmitter. `ClientCapabilities` holds only each client's latest request per
+access point, so capabilities are not merged over time as on the frame path.
+
+Status: tested only on hand-made snapshots and on snapshots built from simulated captures, never against a real
+controller or USP agent. Whether a given gateway fills in `ClientCapabilities` and offers `NeighboringWiFiDiagnostic()`
+to an operator controller, and how often a scan can run without disturbing clients, is not verified.
+
 ## Run the benchmark
 
 ```sh
@@ -189,3 +245,4 @@ All detection and false-alarm numbers are simulation results; resource numbers a
 | `events.py` | contract event builders and validator |
 | `engine.py`, `params.py`, `cli.py` | orchestration, parameters, command line |
 | `uplink.py` | store-and-forward uplink to the fleet cloud: durable spool, batch sender, backoff (WAN side only) |
+| `tr181.py` | Ready and notices from a TR-181 data model snapshot (no capture; never an alarm) |

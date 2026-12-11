@@ -1,0 +1,199 @@
+{
+ "Device": {
+  "WiFi": {
+   "SSID": {
+    "1": {
+     "Enable": true,
+     "SSID": "Sharma_Home",
+     "BSSID": "A4:91:B1:22:33:44",
+     "MACAddress": "A4:91:B1:22:33:44"
+    },
+    "2": {
+     "Enable": true,
+     "SSID": "Sharma_IoT",
+     "BSSID": "A4:91:B1:22:33:46",
+     "MACAddress": "A4:91:B1:22:33:46"
+    }
+   },
+   "AccessPoint": {
+    "1": {
+     "Enable": true,
+     "SSIDReference": "Device.WiFi.SSID.1",
+     "Security": {
+      "ModeEnabled": "WPA3-Personal-Transition",
+      "MFPConfig": "Optional",
+      "TransitionDisableIndication": false
+     }
+    },
+    "2": {
+     "Enable": true,
+     "SSIDReference": "Device.WiFi.SSID.2",
+     "Security": {
+      "ModeEnabled": "WPA2-Personal",
+      "MFPConfig": "Disabled"
+     }
+    }
+   },
+   "DataElements": {
+    "Network": {
+     "Device": {
+      "1": {
+       "Radio": {
+        "1": {
+         "BSS": {
+          "1": {
+           "BSSID": "A4:91:B1:22:33:44",
+           "SSID": "Sharma_Home",
+           "STA": {
+            "1": {
+             "MACAddress": "8C:79:F5:3A:10:01",
+             "ClientCapabilities": "EQAKAAALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAkBAAAPrBjAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAQvwyyAYAz+v8MA/r/DAP/ESMBAAgSABAMQALADwD6//r/9AEg/wdsAABERERE/wprsAENAAAAAAAA3QcAUPICAAEA"
+            },
+            "2": {
+             "MACAddress": "F0:9E:4A:3A:10:02",
+             "ClientCapabilities": "EQAKAAALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAQBAAAPrAiAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAAvwyyAYAz+v8MA/r/DAP/ESMBAAgSABAMQALADwD6//r/9AEg3QcAUPICAAEA"
+            },
+            "3": {
+             "MACAddress": "68:57:2D:3A:10:05",
+             "ClientCapabilities": "EQAKAAALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAQBAAAPrAIAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAA3R4AUPIEEEoAARAQIQAEVHV5YRAjAAlJUCBjYW1lcmHdBwBQ8gIAAQA="
+            },
+            "4": {
+             "MACAddress": "9C:B2:E8:3A:10:06",
+             "ClientCapabilities": "EQAKAAALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAQBAAAPrAKAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAAvwyyAYAz+v8MA/r/DAPdHABQ8gQQSgABEBAhAANUQ0wQIwAIc21hcnQgVFbdBwBQ8gIAAQA="
+            },
+            "5": {
+             "MACAddress": "44:65:0D:3A:10:08",
+             "ClientCapabilities": "EQAKAAALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAQBAAAPrAiAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAAvwyyAYAz+v8MA/r/DAPdJABQ8gQQSgABEBAhAAZBbWF6b24QIwANc21hcnQgc3BlYWtlct0HAFDyAgABAA=="
+            }
+           }
+          },
+          "2": {
+           "BSSID": "A4:91:B1:22:33:46",
+           "SSID": "Sharma_IoT",
+           "STA": {
+            "1": {
+             "MACAddress": "3C:52:82:3A:10:09",
+             "ClientCapabilities": "EQAKAAAKU2hhcm1hX0lvVAEIjBKYJLBIYGwwGgEAAA+sBAEAAA+sBAEAAA+sAgAAAAAAD6wGLRpvARf//wAAAAAAAAAAAAAAAAAAAAAAAAAAAH8LAAAIAAAAAAAAAADdGgBQ8gQQSgABEBAhAAJIUBAjAAdwcmludGVy3QcAUPICAAEA"
+            }
+           }
+          }
+         }
+        }
+       }
+      },
+      "2": {
+       "Radio": {
+        "1": {
+         "BSS": {
+          "1": {
+           "BSSID": "A4:91:B1:22:33:45",
+           "SSID": "Sharma_Home",
+           "STA": {
+            "1": {
+             "MACAddress": "DA:4F:2E:3A:10:03",
+             "ClientCapabilities": "EQAKAAALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAQBAAAPrAjAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAAvwyyAYAz+v8MA/r/DAP/ESMBAAgSABAMQALADwD6//r/9AEg3QcAUPICAAEA"
+            },
+            "2": {
+             "MACAddress": "24:0A:C4:3A:10:04",
+             "ClientCapabilities": "EQAKAAALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAQBAAAPrAIAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAA3SQAUPIEEEoAARAQIQAJRXNwcmVzc2lmECMACnNtYXJ0IHBsdWfdBwBQ8gIAAQA="
+            },
+            "3": {
+             "MACAddress": "70:5A:0F:3A:10:07",
+             "ClientCapabilities": "EQAKAKSRsSIzRQALU2hhcm1hX0hvbWUBCIwSmCSwSGBsMBoBAAAPrAQBAAAPrAQBAAAPrAjAAAAAAA+sBi0abwEX//8AAAAAAAAAAAAAAAAAAAAAAAAAAAB/CwAACAAAAAAAAAAQvwyyAYAz+v8MA/r/DAP/ESMBAAgSABAMQALADwD6//r/9AEg3QcAUPICAAEA"
+            }
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    }
+   },
+   "NeighboringWiFiDiagnostic": {
+    "Status": "Complete",
+    "ResultNumberOfEntries": 7,
+    "Result": {
+     "1": {
+      "SSID": "Gupta_WiFi",
+      "BSSID": "3C:84:6A:12:34:56",
+      "Channel": 36,
+      "SignalStrength": -62,
+      "SecurityModeEnabled": "WPA2-PSK-WPA3-SAE",
+      "EncryptionMode": "AES",
+      "OperatingFrequencyBand": "5GHz",
+      "Radio": "Device.WiFi.Radio.2",
+      "Mode": "Infrastructure"
+     },
+     "2": {
+      "SSID": "JioFiber-7A2c",
+      "BSSID": "D8:07:B6:0A:7A:2C",
+      "Channel": 44,
+      "SignalStrength": -74,
+      "SecurityModeEnabled": "WPA2",
+      "EncryptionMode": "AES",
+      "OperatingFrequencyBand": "5GHz",
+      "Radio": "Device.WiFi.Radio.2",
+      "Mode": "Infrastructure"
+     },
+     "3": {
+      "SSID": "Sharma_Home",
+      "BSSID": "A4:91:B1:22:33:45",
+      "Channel": 36,
+      "SignalStrength": -55,
+      "SecurityModeEnabled": "WPA2-PSK-WPA3-SAE",
+      "EncryptionMode": "AES",
+      "OperatingFrequencyBand": "5GHz",
+      "Radio": "Device.WiFi.Radio.2",
+      "Mode": "Infrastructure"
+     },
+     "4": {
+      "SSID": "Sharma_Home",
+      "BSSID": "F4:F2:6D:51:22:01",
+      "Channel": 149,
+      "SignalStrength": -71,
+      "SecurityModeEnabled": "WPA2",
+      "EncryptionMode": "AES",
+      "OperatingFrequencyBand": "5GHz",
+      "Radio": "Device.WiFi.Radio.2",
+      "Mode": "Infrastructure"
+     },
+     "5": {
+      "SSID": "Sharma_Home",
+      "BSSID": "B0:BE:76:90:11:E4",
+      "Channel": 157,
+      "SignalStrength": -86,
+      "SecurityModeEnabled": "WPA2",
+      "EncryptionMode": "AES",
+      "OperatingFrequencyBand": "5GHz",
+      "Radio": "Device.WiFi.Radio.2",
+      "Mode": "Infrastructure"
+     },
+     "6": {
+      "SSID": "ACT_Fibernet",
+      "BSSID": "C0:06:C3:44:21:08",
+      "Channel": 6,
+      "SignalStrength": -80,
+      "SecurityModeEnabled": "WPA2",
+      "EncryptionMode": "TKIP,AES",
+      "OperatingFrequencyBand": "2.4GHz",
+      "Radio": "Device.WiFi.Radio.1",
+      "Mode": "Infrastructure"
+     },
+     "7": {
+      "SSID": "Sharma_Home",
+      "BSSID": "50:C7:BF:6E:01:9A",
+      "Channel": 153,
+      "SignalStrength": -64,
+      "SecurityModeEnabled": "WPA2-PSK-WPA3-SAE",
+      "EncryptionMode": "AES",
+      "OperatingFrequencyBand": "5GHz",
+      "Radio": "Device.WiFi.Radio.2",
+      "Mode": "Infrastructure"
+     }
+    }
+   }
+  }
+ },
+ "collected_at": "2026-12-11T15:30:00Z"
+}

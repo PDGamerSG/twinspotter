@@ -1,0 +1,20 @@
+{
+ "home_id": "home-0042",
+ "building_id": "bldg-07",
+ "ssid": "Sharma_Home",
+ "aps": [
+  {
+   "witness_id": "gw",
+   "bssid": "a4:91:b1:22:33:44",
+   "role": "gateway"
+  },
+  {
+   "witness_id": "node-1",
+   "bssid": "a4:91:b1:22:33:45",
+   "role": "mesh_node"
+  }
+ ],
+ "known_neighbours": [
+  "f4:f2:6d:51:22:01"
+ ]
+}
