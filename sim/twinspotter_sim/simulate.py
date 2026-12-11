@@ -24,7 +24,7 @@ from .frames import RT_FLAG_BADFCS, RadiotapPcapWriter, Template, assoc_template
 from .radio import FloorPlan, RadioEnv
 
 BI_US = 102_400  # 100 TU
-BENIGN = ("B0", "B1", "B2", "B3", "B4", "B5")
+BENIGN = ("B0", "B1", "B2", "B3", "B4", "B5", "B6")
 ATTACKS = ("A1", "A2", "A3", "A4", "A5", "A6")
 SCENARIOS = BENIGN + ATTACKS
 DEFAULT_BASE_TIME = datetime(2026, 12, 11, 9, 0, 0, tzinfo=timezone.utc).timestamp()
@@ -193,7 +193,7 @@ def build_run(scenario: str, seed: int, *, home_id: Optional[str] = None, buildi
         mode = str(rng.choice(["WPA3-transition", "WPA2", "WPA3"], p=[0.6, 0.25, 0.15]))
     if home_ssid:
         ssid = home_ssid
-    elif scenario == "B1":
+    elif scenario in ("B1", "B6"):
         ssid = ISP_DEFAULT_SSID
     else:
         ssid = f"{rng.choice(SURNAMES)}_Home" if rng.random() < 0.7 else f"{ISP_DEFAULT_SSID}_{rng.integers(0, 0xFFFF):04X}"
@@ -313,6 +313,15 @@ def build_run(scenario: str, seed: int, *, home_id: Optional[str] = None, buildi
         nb_mode = "WPA2" if rng.random() < 0.6 else "WPA3-transition"
         late = bool(rng.random() < 0.5)
         t_on = float(rng.uniform(LEARNING_S + 20, dur - 200)) if late else 0.0
+        nb_info.append(("same_ssid", pos, nb_model, nb_mode, ssid, chan, t_on))
+    if scenario == "B6":
+        # a neighbour switches on a router with the same SSID after learning: own BSSID, own elements, own security;
+        # half of them are the same router model as the home (the hard case: elements identical to the home's)
+        pos = _outside_point(rng, W, H, 1.0, 10.0)
+        same_model = bool(rng.random() < 0.5)
+        nb_model = model if same_model else D.ROUTER_MODELS[str(rng.choice([m for m in D.ROUTER_MODELS if m != model_key]))]
+        nb_mode = str(rng.choice(["WPA2", "WPA3-transition", "WPA2-PMF"], p=[0.5, 0.4, 0.1]))
+        t_on = float(rng.uniform(LEARNING_S + 20, dur - 200))
         nb_info.append(("same_ssid", pos, nb_model, nb_mode, ssid, chan, t_on))
     for k, (kind, pos, nb_model, nb_mode, nb_ssid, nb_chan, t_on) in enumerate(nb_info):
         tid = f"nb-{k}" if kind == "nb" else "nb-same-ssid"

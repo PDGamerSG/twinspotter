@@ -1,4 +1,4 @@
-"""Benchmark tests. Seeds 9000+ are used here: outside the development (0-39) and evaluation (2000-2149) ranges."""
+"""Benchmark tests. Seeds 9000+ are used here: outside the development (0-39) and evaluation (3000-3149) ranges."""
 import json
 import subprocess
 import sys
@@ -35,10 +35,10 @@ def test_attack_outcome_requires_attacker_bssid_after_start():
 
 
 def test_choose_prefers_detection_then_plateau_centre():
-    rows = [{"feasible": True, "mean_detection": 0.8, "theta": t, "theta_downgrade": 0.5, "imp_rssi_min": -70}
-            for t in (0.5, 0.6, 0.7)]
-    rows.append({"feasible": True, "mean_detection": 0.7, "theta": 0.9, "theta_downgrade": 0.5, "imp_rssi_min": -70})
-    rows.append({"feasible": False, "mean_detection": 0.95, "theta": 0.5, "theta_downgrade": 0.5, "imp_rssi_min": -82})
+    base = {"theta_foreign": 0.8, "theta_downgrade": 0.5, "imp_rssi_min": -70}
+    rows = [dict(base, feasible=True, mean_detection=0.8, theta=t) for t in (0.5, 0.6, 0.7)]
+    rows.append(dict(base, feasible=True, mean_detection=0.7, theta=0.9))
+    rows.append(dict(base, feasible=False, mean_detection=0.95, theta=0.5, imp_rssi_min=-82))
     assert choose(rows)["theta"] == 0.6
 
 
@@ -102,6 +102,6 @@ def test_grid_recording_matches_live_consensus_at_each_threshold(tmp_path):
     grid = jobs.grid_from_log(home, wids, res.evidence_log, Params(), [0.5, 0.7, 0.9], [-80.0, -65.0])
     for thr in (0.5, 0.7, 0.9):
         for gate in (-80.0, -65.0):
-            P = Params().with_tuned(theta=thr, theta_downgrade=thr, imp_rssi_min=gate)
+            P = Params().with_tuned(theta=thr, theta_foreign=thr, theta_downgrade=thr, imp_rssi_min=gate)
             live = sorted((e["type"], e["subject_bssid"], jobs._decision_t(e)) for e in jobs.replay(home, wids, res.evidence_log, P))
-            assert sorted(grid[f"{thr:.2f}|{gate:.0f}"]) == live, (thr, gate)
+            assert sorted(d[:3] for d in grid[f"{thr:.2f}|{gate:.0f}"]) == live, (thr, gate)

@@ -127,3 +127,53 @@ def test_readiness_collects_association_requests():
     frames = [assoc(5, "8c:79:f5:00:00:09", GW, akm=8)]
     run(frames, wid="gw", state=state, until=T0 + 10)
     assert "8c:79:f5:00:00:09" in state.readiness.devices
+
+
+# ---------------------------------------------------------------- own-BSSID twins: copy and neighbourhood baseline
+
+OTHER_MODEL = b"\x2d\x04\x6e\x01\x17\xff" + b"\x7f\x03\x04\x00\x00"   # HT caps and ext caps of another vendor
+
+
+def test_new_same_ssid_copy_of_home_elements_is_evidence():
+    frames = stream(AP(GW, seed=1), end=200)
+    # own BSSID, same elements as the home (WPA2-only RSN), appears after learning
+    frames += stream(AP("02:11:22:33:44:55", rssi=-55, seed=3, off=1e8, akms=(2,), mfpc=0), start=100, end=130)
+    frames.sort(key=lambda f: f.t)
+    evs, _ = run(frames)
+    cp = [e for e in evs if e.check == "element_copy"]
+    assert cp and cp[0].gated and cp[0].weight >= 0.4
+    assert "identical to the home access point" in cp[0].observed
+
+
+def test_new_same_ssid_with_its_own_elements_is_not_a_copy():
+    frames = stream(AP(GW, seed=1), end=200)
+    t = 100.0
+    while t < 130:
+        f = beacon(t, "02:11:22:33:44:55", int(t * 10), 1e8 + t * 1e6, -55)
+        f.ie_blob = b"\x00\x0b" + b"Sharma_Home" + b"\x01\x04\x8c\x12\x98\x24" + OTHER_MODEL
+        frames.append(f)
+        t += 0.1024
+    frames.sort(key=lambda f: f.t)
+    evs, _ = run(frames)
+    assert not [e for e in evs if e.check == "element_copy"]
+
+
+def test_stronger_than_every_learned_neighbour_is_evidence():
+    nb1 = AP("06:aa:00:00:00:01", rssi=-78, seed=4, off=2e8, ssid="Other1")
+    nb2 = AP("06:aa:00:00:00:02", rssi=-72, seed=5, off=3e8, ssid="Other2")
+    frames = stream(AP(GW, seed=1), nb1, nb2, end=200)
+    frames += stream(AP("02:11:22:33:44:55", rssi=-50, seed=3, off=1e8), start=100, end=130)
+    frames.sort(key=lambda f: f.t)
+    evs, w = run(frames)
+    assert w.neighbour_ceiling is not None and -74 <= w.neighbour_ceiling <= -70
+    pr = [e for e in evs if e.check == "stronger_than_neighbours"]
+    assert pr and pr[0].gated and "-50 dBm" in pr[0].observed
+
+
+def test_new_same_ssid_as_weak_as_neighbours_gets_no_proximity_evidence():
+    nb = AP("06:aa:00:00:00:01", rssi=-60, seed=4, off=2e8, ssid="Other1")
+    frames = stream(AP(GW, seed=1), nb, end=200)
+    frames += stream(AP("02:11:22:33:44:55", rssi=-66, seed=3, off=1e8), start=100, end=130)
+    frames.sort(key=lambda f: f.t)
+    evs, _ = run(frames)
+    assert not [e for e in evs if e.check == "stronger_than_neighbours"]

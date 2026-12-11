@@ -7,7 +7,7 @@ from twinspotter_edge.events import validate_event
 from twinspotter_edge.params import Params
 from twinspotter_edge.witness import Evidence, HomeState, Witness
 
-P = Params(theta=0.6, theta_downgrade=0.6, imp_rssi_min=-70.0)
+P = Params(theta=0.6, theta_foreign=0.6, theta_downgrade=0.6, imp_rssi_min=-70.0)
 
 
 def mk(check, wid="node-1", subject=GW, t=T0 + 200, weight=0.5, **kw):
@@ -140,3 +140,16 @@ def test_time_to_detect_counts_from_the_deciding_evidence_only():
     c.add([mk("self_bssid", wid="gw", t=T0 + 200, first_t=T0 + 199.2, weight=0.95)])
     ev = c.decide(T0 + 200)[0]
     assert ev["time_to_detect_ms"] == 800
+
+
+def test_unknown_bssid_incidents_use_their_own_threshold():
+    state = HomeState(HOME, P, learning_until=T0 + 60)
+    strict = P.with_tuned(theta=0.6, theta_foreign=0.9)
+    c = Consensus(state, {"gw": None}, strict)
+    sub = "02:00:00:00:00:09"
+    c.add([mk("ssid_impersonation", subject=sub, weight=0.6, value=-50.0, gated=True, cloned=False),
+           mk("element_copy", subject=sub, weight=0.5, value=-50.0, gated=True, cloned=False)])
+    assert c.decide(T0 + 200) == []          # 0.80 < theta_foreign 0.9, although above theta 0.6
+    c.add([mk("seq_interleave", weight=0.5), mk("rssi_geometry", weight=0.5)])
+    evs = c.decide(T0 + 200)                 # home BSSID: 0.75 >= theta 0.6
+    assert [e["subject_bssid"] for e in evs] == [GW]

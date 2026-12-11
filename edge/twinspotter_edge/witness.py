@@ -26,7 +26,8 @@ from .params import Params
 from .profile import LinkProfile, Obs
 from .readiness import ReadinessCollector
 
-TWIN_CHECKS = ("self_bssid", "seq_interleave", "skew_bimodal", "ie_mismatch", "rssi_geometry", "ssid_impersonation")
+TWIN_CHECKS = ("self_bssid", "seq_interleave", "skew_bimodal", "ie_mismatch", "rssi_geometry", "ssid_impersonation",
+               "element_copy", "stronger_than_neighbours")
 DOWNGRADE_CHECKS = ("rsn_downgrade", "client_downgrade")
 
 
@@ -65,6 +66,7 @@ class HomeState:
         self.learning_until = learning_until
         self.known_foreign: set[str] = set()
         self.home_fps: set[str] = set()
+        self.home_elements: dict[str, dict] = {}   # home BSSID -> static elements learned
         self.client_akms: dict[str, set] = {}
         self.readiness = ReadinessCollector(home)
 
@@ -117,6 +119,10 @@ class Witness:
         self.frames = 0
         self.last_frame_t = None
         self.secd: dict[str, str] = {}
+        self.home_blob: dict[str, bytes] = {}
+        self.foreign_blob: dict[str, bytes] = {}
+        self.nb_rssi: dict[str, list] = {}           # learning only: every other network's signal
+        self.neighbour_ceiling: Optional[float] = None
 
     # ------------------------------------------------------------------ input
     def feed(self, f: Frame) -> None:
@@ -127,8 +133,13 @@ class Witness:
             bssid = f.addr3 or f.addr2
             if bssid in self.state.bssids:
                 self._feed_home(f, bssid)
-            elif f.ssid == self.state.ssid:
-                self._feed_foreign(f, bssid)
+            else:
+                if f.rssi is not None and self.state.learning(f.t):
+                    xs = self.nb_rssi.setdefault(bssid, [])
+                    if len(xs) < 200:
+                        xs.append(f.rssi)
+                if f.ssid == self.state.ssid:
+                    self._feed_foreign(f, bssid)
         elif (k == "assoc_req" or k == "reassoc_req") and f.addr1 in self.state.bssids:
             self._feed_client(f)
 
@@ -144,6 +155,8 @@ class Witness:
             tr = self.home_tracks[bssid] = Track(bssid, bssid == self.own_bssid)
         o = self._obs(f)
         P = self.P
+        if not tr.is_self and self.state.learning(f.t):
+            self.home_blob[bssid] = f.ie_blob
         if not tr.is_self:
             if tr.profile is None:
                 if self.state.learning(f.t) or len(tr.learn) < P.late_learn_frames:
@@ -187,6 +200,7 @@ class Witness:
             dq = self.foreign[bssid] = deque()
             self.foreign_first[bssid] = f.t
         dq.append(self._obs(f))
+        self.foreign_blob[bssid] = f.ie_blob
 
     def _feed_client(self, f: Frame) -> None:
         rec = self.state.readiness.observe(f)
@@ -208,6 +222,9 @@ class Witness:
             tr.profile = LinkProfile.learn(tr.learn, self.P)
             if tr.profile.fp:
                 self.state.home_fps.add(tr.profile.fp)
+            blob = self.home_blob.get(tr.bssid)
+            if blob is not None and tr.bssid not in self.state.home_elements:
+                self.state.home_elements[tr.bssid] = F.static_elements(blob)
             for o in tr.obs:
                 if o.t > tr.learn[-1].t:
                     self._label(tr, o)
@@ -222,6 +239,9 @@ class Witness:
             for tr in self.home_tracks.values():
                 if not tr.is_self and tr.profile is None and len(tr.learn) >= 5:
                     self._finish_learning(tr)
+            meds = [F.median(xs) for xs in self.nb_rssi.values() if len(xs) >= P.nb_min_frames]
+            self.neighbour_ceiling = max(meds) if meds else None
+            self.nb_rssi = {}
         keep_from = now - max(P.window_s, P.shift_window_s) - 1.0
         w_from = now - P.window_s
         for tr in self.home_tracks.values():
@@ -364,12 +384,29 @@ class Witness:
         first = max(self.foreign_first[bssid], win[0].t)
         common = dict(value=med, gated=True, fp=fp, security=sec, cloned=False)
         out.append(Evidence("ssid_impersonation", self.wid, bssid, now, first, P.w_imp,
-                            f"home SSID from unknown BSSID at {med:.0f} dBm", "home SSID only from home access points",
+                            f"home SSID from unknown BSSID at {med:.0f} dBm, first seen after learning",
+                            "home SSID only from home access points and known neighbours",
                             **common))
         if self.state.home_fps and fp not in self.state.home_fps:
             ref = sorted(self.state.home_fps)[0]
             out.append(Evidence("ie_mismatch", self.wid, bssid, now, first, P.w_ie_foreign,
                                 f"fingerprint {fp[:4]}", f"fingerprint {ref[:4]}", **common))
+        # a near-copy of the home access point's elements from a BSSID that is not the home's
+        blob = self.foreign_blob.get(bssid)
+        if blob is not None and self.state.home_elements:
+            mine = F.static_elements(blob)
+            same, total = max((F.copy_fraction(h, mine) for h in self.state.home_elements.values()),
+                              key=lambda x: x[0] / x[1] if x[1] else 0.0)
+            frac = same / total if total else 0.0
+            if frac >= P.copy_min:
+                out.append(Evidence("element_copy", self.wid, bssid, now, first, round(P.w_copy * frac, 3),
+                                    f"{same} of {total} static beacon elements identical to the home access point",
+                                    "a neighbour's router sends its own elements", **common))
+        # stronger than every neighbouring network heard while learning
+        if self.neighbour_ceiling is not None and med > self.neighbour_ceiling + P.prox_margin_db:
+            out.append(Evidence("stronger_than_neighbours", self.wid, bssid, now, first, P.w_prox,
+                                f"new transmitter at {med:.0f} dBm, stronger than every neighbouring network",
+                                f"neighbouring networks at most {self.neighbour_ceiling:.0f} dBm", **common))
         weak = [o for o in win if o.weak]
         if len(weak) >= P.rsn_min_frames:
             sec_w = _mode([o.sec for o in weak])

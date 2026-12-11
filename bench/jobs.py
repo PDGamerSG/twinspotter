@@ -71,7 +71,9 @@ class _ScoreRecorder(Consensus):
 
 
 def grid_from_log(home: dict, witnesses: list, log: list, base: Params, thresholds: list, gates: list) -> dict:
-    """{"thr|gate": [(type, subject, t)]} for every threshold and signal gate, from one recording per gate."""
+    """{"thr|gate": [(type, subject, t, class)]} for every threshold and signal gate, from one recording per gate.
+    class: "C" twin event on a home BSSID (decided by theta), "F" twin event on another BSSID (theta_foreign),
+    "D" downgrade event (theta_downgrade)."""
     out = {}
     for gate in gates:
         P = base.with_tuned(imp_rssi_min=gate)
@@ -83,11 +85,12 @@ def grid_from_log(home: dict, witnesses: list, log: list, base: Params, threshol
         for thr in thresholds:
             dec, seen = [], set()
             for subject, start, t, ts, ds in rec.series:
+                cls = "C" if subject in rec.state.bssids else "F"
                 for typ, sc in (("twin_detected", ts), ("downgrade_attempt", ds)):
                     key = (subject, start, typ)
                     if sc >= thr and key not in seen:
                         seen.add(key)
-                        dec.append((typ, subject, t))
+                        dec.append((typ, subject, t, cls if typ == "twin_detected" else "D"))
             out[f"{thr:.2f}|{gate:.0f}"] = dec
     return out
 

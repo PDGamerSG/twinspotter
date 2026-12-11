@@ -125,3 +125,18 @@ def test_command_line_writes_files(tmp_path, capsys):
     out = json.loads(capsys.readouterr().out)
     assert set(out["pcaps"]) == {"gw", "node-1", "node-2"}
     assert (tmp_path / "home.json").exists() and (tmp_path / "truth.json").exists()
+
+
+def test_b6_neighbour_switches_on_after_learning_with_its_own_router():
+    from twinspotter_sim.simulate import LEARNING_S
+    same_model = 0
+    for seed in range(30):
+        run = build_run("B6", seed)
+        ev = [e for e in run.truth["benign_events"] if e["type"] == "same_ssid_neighbour"]
+        assert len(ev) == 1
+        e = ev[0]
+        assert e["t_on"] > LEARNING_S
+        assert e["bssid"] not in {ap["bssid"] for ap in run.home["aps"]}
+        assert e["security"] in ("WPA2", "WPA3-transition", "WPA2-PMF")
+        same_model += e["same_model"]
+    assert 5 <= same_model <= 25  # the hard case (same router model as the home) is well represented
