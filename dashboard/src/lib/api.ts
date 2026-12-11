@@ -1,6 +1,6 @@
 import * as React from "react"
 
-import { LiveTickContext } from "@/lib/live-context"
+import { LiveTickContext, RefreshContext } from "@/lib/live-context"
 
 export type Severity = "info" | "warning" | "critical"
 /** How the fleet reads a twin or downgrade event. A notice is a new same-name network to confirm, not an attack. */
@@ -40,6 +40,70 @@ export interface Incident {
   kind: IncidentKind
   /** A notice whose BSSID later raised an alarm in the same home. */
   escalated: boolean
+  /** Operator triage state. Acknowledged incidents stay open; resolved and known-neighbour ones are closed. */
+  state: TriageState
+  /** The operator action behind `state`, or null for an untouched incident. */
+  triage: TriageInfo | null
+}
+
+export type TriageState = "open" | "acknowledged" | "resolved" | "known_neighbour"
+
+export interface TriageInfo {
+  state: TriageState
+  note: string | null
+  actor: string
+  updated_at: string
+  /** "session" when the action is kept only for this browser (read-only demo), "global" otherwise. */
+  scope: "session" | "global"
+  /** True for a notice from a BSSID that an earlier action put on the home's allowlist. */
+  suppressed: boolean
+  allowlisted_by: string | null
+}
+
+export interface AllowlistEntry {
+  bssid: string
+  event_id: string
+  note: string | null
+  actor: string
+  added_at: string
+  updated_at: string
+  scope: "session" | "global"
+  /** An alarm from this BSSID in the home overrides the allowlist. */
+  revoked: boolean
+  revoked_by: string | null
+}
+
+/** A home's allowlist. `known_neighbours` is the key the edge home configuration reads. */
+export interface Allowlist {
+  home_id: string
+  known_neighbours: string[]
+  version: string
+  updated_at: string | null
+  entries: AllowlistEntry[]
+}
+
+export interface TriageResult {
+  event_id: string
+  home_id: string
+  kind: IncidentKind
+  state: TriageState
+  note: string | null
+  actor: string
+  updated_at: string
+  scope: "session" | "global"
+  session_scoped: boolean
+  session_id?: string
+  message: string
+  incident: Incident | null
+  home: { status: HomeStatus; open_incidents: number; open_notices: number; open_acknowledged: number }
+  allowlist: Allowlist
+}
+
+export interface TriageStatus {
+  mode: "session" | "global"
+  session_scoped: boolean
+  session_ttl_s: number | null
+  writes_per_minute: number
 }
 
 export interface Device {
@@ -89,6 +153,8 @@ export interface HomeRow {
   open_notices: number
   notice_count: number
   notice_in_confirmed_campaign: boolean
+  /** Open incidents and notices that an operator has acknowledged. */
+  open_acknowledged: number
   last_incident: string | null
   readiness_score: number | null
   security_mode: string | null
@@ -105,6 +171,7 @@ export interface HomeDetail extends HomeRow {
   heartbeat: Heartbeat | null
   heartbeat_history: { ts: string; witnesses_online: number; cpu_pct: number; mem_mb: number }[]
   incidents: Incident[]
+  allowlist: Allowlist
   witnesses_seen: string[]
   witnesses_total: number | null
 }
@@ -123,6 +190,7 @@ export interface FleetSummary {
   homes_with_open_incidents: number
   open_by_type: Record<string, number>
   open_notices: number
+  open_acknowledged: number
   homes_to_confirm: number
   campaigns_total: number
   /** Active campaigns with at least one alarm or warning. */
@@ -282,8 +350,29 @@ export interface AssistantTurn {
 
 const BASE = import.meta.env.VITE_API_BASE ?? ""
 
+/** On a read-only deployment, triage is kept per browser session: every request names the session. */
+export const SESSION_HEADER = "X-TwinSpotter-Session"
+const SESSION_KEY = "twinspotter.session"
+
+function sessionId(): string {
+  try {
+    let id = localStorage.getItem(SESSION_KEY)
+    if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id)) {
+      id = crypto.randomUUID()
+      localStorage.setItem(SESSION_KEY, id)
+    }
+    return id
+  } catch {
+    return "nostorage-" + Math.random().toString(36).slice(2, 14).padEnd(12, "0")
+  }
+}
+
+export function apiHeaders(extra?: Record<string, string>): Record<string, string> {
+  return { [SESSION_HEADER]: sessionId(), ...extra }
+}
+
 export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const r = await fetch(`${BASE}${path}`, { signal })
+  const r = await fetch(`${BASE}${path}`, { signal, headers: apiHeaders() })
   if (!r.ok) {
     let detail = `${r.status} ${r.statusText}`
     try {
@@ -308,7 +397,7 @@ export class ApiError extends Error {
 export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const r = await fetch(`${BASE}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: apiHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
     signal,
   })
@@ -336,6 +425,8 @@ export interface ApiState<T> {
  * With `live`, it also refetches on every poll tick (see LiveProvider); a failed poll keeps the last data. */
 export function useApi<T>(path: string | null, opts?: { live?: boolean }): ApiState<T> {
   const tick = React.useContext(LiveTickContext)
+  // a triage action refetches every mounted query at once, live or not
+  const refresh = React.useContext(RefreshContext)
   const pollTick = opts?.live ? tick : 0
   const [state, setState] = React.useState<{ path: string | null; data: T | undefined; error: Error | undefined }>({
     path: null,
@@ -352,7 +443,7 @@ export function useApi<T>(path: string | null, opts?: { live?: boolean }): ApiSt
         setState((prev) => (prev.path === path && prev.data !== undefined ? prev : { path, data: undefined, error }))
       })
     return () => ctrl.abort()
-  }, [path, pollTick])
+  }, [path, pollTick, refresh])
   const current = state.path === path
   return { data: state.data, error: current ? state.error : undefined, loading: !!path && !current }
 }
@@ -406,7 +497,7 @@ export function useFeed(
     const ctrl = new AbortController()
     const run = async () => {
       if (!fallback) {
-        const r = await fetch(`${BASE}/v1/feed?limit=${limit}`, { signal: ctrl.signal })
+        const r = await fetch(`${BASE}/v1/feed?limit=${limit}`, { signal: ctrl.signal, headers: apiHeaders() })
         if (r.status === 404 || !(r.headers.get("content-type") ?? "").includes("json")) {
           setNoFeed(true)
           return
@@ -425,4 +516,12 @@ export function useFeed(
     return () => ctrl.abort()
   }, [tick, fallback, limit, source])
   return state
+}
+
+/** Triage one incident: acknowledged, resolved, known_neighbour (notices only) or open (reopen / undo). */
+export function postTriage(eventId: string, state: TriageState, note?: string | null): Promise<TriageResult> {
+  return postJSON<TriageResult>(`/v1/incidents/${encodeURIComponent(eventId)}/triage`, {
+    state,
+    ...(note ? { note } : {}),
+  })
 }

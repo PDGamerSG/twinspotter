@@ -81,6 +81,91 @@ notice (contract sample event 02 is one).
   (`new_same_ssid_bssid`, `spoofed_deauth`, `client_capture`, `element_copy`,
   `stronger_than_neighbours`).
 
+## Triage and the allowlist
+
+A notice is a question, so it needs an answer path. An operator (or the household through
+the operator) can triage any twin or downgrade event:
+
+| Action (`state`) | Allowed on | Effect |
+|---|---|---|
+| `known_neighbour` | notices only (anything else is a 422) | Adds the notice's BSSID to that home's allowlist and closes the notice. |
+| `acknowledged` | any incident | Someone is on it. It stays open and counted (`open_acknowledged` counts these). |
+| `resolved` | any incident | Closes it: a resolved alarm or warning leaves `open_incidents`, a resolved notice leaves `open_notices`. |
+| `open` | any incident | Reopens it (undo). Reopening a known neighbour takes its BSSID off the allowlist. |
+
+- **Storage.** Actions are not contract events and the contract is unchanged. They live in a
+  separate `triage` table (`event_id`, `home_id`, `subject_bssid`, `kind`, `state`, `note`,
+  `actor`, `updated_at`), one row per incident.
+- **Effects.** Home status, `open_incidents`, `open_notices`, `homes_to_confirm`, the fleet
+  summary and `/v1/incidents` all take triage into account. Every incident carries `state`
+  (`open`, `acknowledged`, `resolved`, `known_neighbour`) and `triage` (`state`, `note`,
+  `actor`, `updated_at`, `scope`, `suppressed`, `allowlisted_by`; `null` when untouched).
+- **Suppression.** A notice from a BSSID that is on the home's allowlist (an earlier notice
+  was marked `known_neighbour`) shows as `known_neighbour` with `triage.suppressed: true` and
+  is not counted as open. The allowlist is per home: the same BSSID elsewhere is still a
+  question.
+- **An alarm overrides the allowlist.** A BSSID that has raised an alarm in the home cannot be
+  allowlisted (422), and an alarm that arrives later revokes its entry: the entry stays listed
+  with `revoked: true` and `revoked_by` (the alarm's `event_id`) but leaves `known_neighbours`.
+  This matters because the edge skips allowlisted BSSIDs entirely (`witness.py`), so an
+  attacker-chosen allowlist entry would otherwise hide a twin.
+
+### Allowlist shape
+
+`GET /v1/homes/{home_id}/allowlist` returns what a controller would push back to the
+gateway. `known_neighbours` is the key the edge home configuration already reads
+(`edge/README.md`): lower-case BSSIDs that never raise a notice. Merge it into the home
+configuration as it is; the other keys are metadata.
+
+```json
+{
+  "home_id": "home-0001",
+  "known_neighbours": ["9e:00:00:00:00:01"],
+  "version": "3f2a9c1d0b7e",
+  "updated_at": "2026-12-11T10:05:00Z",
+  "entries": [
+    {"bssid": "9e:00:00:00:00:01", "event_id": "…", "note": "Flat 4B's router, confirmed by phone",
+     "actor": "operator", "added_at": "2026-12-11T10:05:00Z", "updated_at": "2026-12-11T10:05:00Z",
+     "scope": "global", "revoked": false, "revoked_by": null}
+  ],
+  "scope": "global",
+  "session_scoped": false
+}
+```
+
+`version` is a short hash of the listed BSSIDs, so a gateway can tell whether its copy is
+current. The push itself is simulated: nothing here talks to a gateway. One test feeds the
+served list into the edge's `HomeState` (it runs when the edge package and scapy are
+importable, and is skipped otherwise).
+
+### Writes on the public demo (read-only mode)
+
+With `TWINSPOTTER_READ_ONLY=1` the shared data cannot change, but each visitor can still try
+triage. Writes are then **session-scoped**:
+
+- The dashboard sends a random session id in the `X-TwinSpotter-Session` header on every
+  request (16 to 64 characters of `A-Z a-z 0-9 _ -`). A write without one gets a new id in the
+  response body (`session_id`) and in the same header; send it back on later requests.
+- The session's actions are held in memory only, never in the database, and overlay the shared
+  data for that session's reads (`/v1/homes`, `/v1/homes/{id}`, `/v1/homes/{id}/allowlist`,
+  `/v1/incidents`, `/v1/fleet/summary`, `/v1/triage`). Other visitors, the MCP tools and the
+  operator assistant never see them.
+- A session expires an hour after its last request; at most 500 sessions are kept (the least
+  recently used goes first) and each holds at most 200 triaged incidents.
+- Every triage response says where it was kept: `scope` (`session` or `global`),
+  `session_scoped` and a plain `message`. Responses under `/v1/` carry
+  `Vary: X-TwinSpotter-Session` and `Cache-Control: no-store` in this mode.
+
+Without read-only mode, writes are global: stored in the `triage` table and seen by every
+reader, the MCP tools included. In both modes triage writes are limited per client address
+(the proxy's `X-Forwarded-For` entry), 30 a minute by default; above that the answer is 429
+with `Retry-After`.
+
+**No authentication.** There is no login and no user model: `actor` is `operator` for global
+writes and `demo visitor` for session writes. A real deployment would put the write endpoint
+behind the operator's single sign-on and record the signed-in user as `actor`; that is out of
+scope for this prototype.
+
 ## Run the API (port 8787)
 
 ```bash
@@ -91,31 +176,39 @@ notice (contract sample event 02 is one).
 | Method and path | What it returns |
 |---|---|
 | `POST /v1/events` | Ingest a JSON array of contract events. Strict validation, idempotent on `event_id`. Valid events are stored even if others in the batch are rejected. Response: `accepted`, `duplicates`, `conflicts` (same `event_id`, different body; first copy kept), `rejected` (index, event_id, errors). Max 10 000 events per request. |
-| `GET /v1/homes` | Every home: status (`critical`, `warning`, `notice`, `info`, `ok`), open incidents (alarms and warnings), `open_notices`, `incident_count` (all, notices included), `notice_count`, `notice_in_confirmed_campaign`, latest readiness score and mode, witnesses online, campaigns. |
-| `GET /v1/homes/{home_id}` | Home detail: latest readiness report and its history, latest heartbeat, incidents with evidence, campaigns. |
-| `GET /v1/incidents` | Twin and downgrade events, newest first, each with `kind` and `escalated`. Filters: `home_id`, `building_id`, `type`, `severity`, `min_severity`, `attacker_fp`, `since`, `until` (UTC ISO 8601), `kind` (`alarm`, `warning`, `notice`, `info`; anything else is a 422), `limit`. |
+| `GET /v1/homes` | Every home: status (`critical`, `warning`, `notice`, `info`, `ok`), open incidents (alarms and warnings, resolved ones left out), `open_notices` (known neighbours and resolved ones left out), `open_acknowledged`, `incident_count` (all, notices included), `notice_count`, `notice_in_confirmed_campaign`, latest readiness score and mode, witnesses online, campaigns. |
+| `GET /v1/homes/{home_id}` | Home detail: latest readiness report and its history, latest heartbeat, incidents with evidence and triage state, campaigns, `allowlist`. |
+| `GET /v1/incidents` | Twin and downgrade events, newest first, each with `kind`, `escalated`, triage `state` and `triage` (see "Triage and the allowlist"). Filters: `home_id`, `building_id`, `type`, `severity`, `min_severity`, `attacker_fp`, `since`, `until` (UTC ISO 8601), `kind` (`alarm`, `warning`, `notice`, `info`; anything else is a 422), `limit`. |
+| `POST /v1/incidents/{event_id}/triage` | Triage one incident. Body `{state, note?}`: `known_neighbour` (notices only), `acknowledged`, `resolved` or `open` (reopen). `note` at most 280 characters. Returns the action, `scope`, `session_scoped`, `message`, the updated incident, the home's status and open counts, and its allowlist. 404 unknown event, 422 bad body, not an incident, or `known_neighbour` on a non-notice or on a BSSID that raised an alarm here, 429 over the per-client limit. Session-scoped in read-only mode. |
+| `GET /v1/homes/{home_id}/allowlist` | The home's allowlist: `known_neighbours` (the edge home configuration key), `version`, `updated_at` and one entry of metadata per BSSID. 404 for an unknown home. |
+| `GET /v1/triage` | `mode` (`global` or `session`), `session_scoped`, the session header name and lifetime, writes allowed per minute, and the actions in effect for this caller, newest first. |
 | `GET /v1/fleet/campaigns` | Campaigns, each with `confirmed`, `notice_events`, `distinct_ssids` and per home `notice_events` and `notice_only`. Parameters: `window_hours` (default 24), `min_homes` (default 2), `active_only`. |
 | `GET /v1/fleet/readiness` | Score distribution, security modes, device verdicts and the ranked device models that block WPA3-only. `limit` (default 20). |
 | `GET /v1/explain/languages` | Languages offered for explanations: `en`, `hi`, `ta` always (fixed templates); `bn`, `te`, `mr`, `kn`, `ml`, `gu`, `pa`, `or` only when `SARVAM_API_KEY` is set (machine translation). |
 | `GET /v1/explain/{event_id}?lang=…` | Plain-language explanation. Fixed templates for `en`, `hi`, `ta`; machine translation for the others (see below). Every response carries `source` (`template` or `machine_translation`), `requested_lang` and `translation_withheld`. A machine-translated language without a key is a 422. |
 | `GET /v1/assistant/status` | Whether the operator assistant is on, the model, today's remaining questions, limits and three or four suggested questions drawn from the data. |
 | `POST /v1/assistant` | Ask the operator assistant. Body `{question, lang?, history?}`. Returns the answer and every tool call it made (`tool_calls`: name, arguments, short result summary, error flag). 503 when off, 422 for a bad request, 429 over a limit, 502 if the model service fails. |
-| `GET /v1/fleet/summary` | Headline figures for the dashboard (added for the dashboard; not in the design's list). `open_incidents` (alarms and warnings, split into `open_critical`, `open_warning`, `open_by_type`), `open_notices`, `homes_to_confirm`, `active_campaigns` (confirmed only), `active_unconfirmed_campaigns`, `campaigns_total`. |
+| `GET /v1/fleet/summary` | Headline figures for the dashboard (added for the dashboard; not in the design's list). `open_incidents` (alarms and warnings, split into `open_critical`, `open_warning`, `open_by_type`), `open_notices`, `open_acknowledged`, `homes_to_confirm`, `active_campaigns` (confirmed only), `active_unconfirmed_campaigns`, `campaigns_total`. |
 | `GET /v1/feed?limit=N` | Newest events first across all types (default 20, at most 100): `{count, items}`, each item `event_id`, `home_id`, `building_id`, `ts`, `type`, `severity`, `kind` (`alarm`, `warning`, `notice`, `info` for twin and downgrade events, `null` for heartbeats and readiness reports) and `subject_bssid` (`null` when the event has none). |
 | `GET /v1/health` | Liveness, event count and `replay` (true when the service replays simulated events, see below). |
 | `GET /v1/replay` | `{replay: false}`, or the replay's state: `source` (`simulation`), file, speed, period, loop number, start time, events replayed and rejected. |
 | `POST /mcp` | The read-only MCP tools over streamable HTTP (see "Remote MCP"). |
 
-`TWINSPOTTER_READ_ONLY=1` switches off `POST /v1/events` (403) for a public demo. It does not
-switch off the assistant or translation, which only read the event data.
+`TWINSPOTTER_READ_ONLY=1` switches off `POST /v1/events` (403) for a public demo and makes
+triage writes session-scoped (see "Writes on the public demo"). It does not switch off the
+assistant or translation, which only read the event data.
 `TWINSPOTTER_STATIC_DIR=<dashboard/dist>` serves the built dashboard from the API on the same origin.
 
 ### Environment variables
 
 | Variable | Default | Effect |
 |---|---|---|
-| `TWINSPOTTER_DB` | `cloud/data/fleet.db` | SQLite file for events, the translation cache and the assistant's daily counter |
-| `TWINSPOTTER_READ_ONLY` | off | `1`, `true` or `yes`: HTTP ingest returns 403 |
+| `TWINSPOTTER_DB` | `cloud/data/fleet.db` | SQLite file for events, global triage, the translation cache and the assistant's daily counter |
+| `TWINSPOTTER_READ_ONLY` | off | `1`, `true` or `yes`: HTTP ingest returns 403 and triage writes are kept per browser session only |
+| `TWINSPOTTER_TRIAGE_PER_MINUTE` | `30` | Triage writes per client address per minute (429 above) |
+| `TWINSPOTTER_TRIAGE_SESSION_TTL_S` | `3600` | Read-only mode: a session's triage is forgotten this long after its last request |
+| `TWINSPOTTER_TRIAGE_MAX_SESSIONS` | `500` | Read-only mode: sessions kept in memory (least recently used dropped first) |
+| `TWINSPOTTER_TRIAGE_MAX_ACTIONS` | `200` | Read-only mode: triaged incidents per session (429 above) |
 | `TWINSPOTTER_STATIC_DIR` | unset | Directory of the built dashboard to serve next to the API |
 | `ANTHROPIC_API_KEY` | unset | Switches the operator assistant on. Without it the assistant is off (status `enabled: false`, `POST` 503) |
 | `TWINSPOTTER_ASSISTANT_MODEL` | `claude-opus-5-5` | Claude model ID for the assistant |
@@ -154,6 +247,10 @@ is in `bench/results/showcase.md`). Nothing replayed is radio traffic.
   time at which it is replayed as `ts`; the rest of its body is unchanged.
 - Replayed events go through `Store.ingest`, the same contract validation as `POST /v1/events`.
   `TWINSPOTTER_READ_ONLY=1` still closes HTTP ingest; the replay runs inside the process.
+- Triage is not reset with the events. Each loop replays notices with fresh IDs, so a triaged
+  incident ages out with the retention window, but an allowlist entry stays and keeps
+  suppressing the notices that BSSID raises in that home in later loops. On the public demo
+  triage is per browser session anyway (see "Writes on the public demo").
 - Memory stays bounded: events older than the retention window are deleted every minute (the
   newest readiness report of each home is kept) and the table is capped. After a long pause the
   replay plays at most one period, not every missed loop. A restart re-seeds from the file.
@@ -259,14 +356,16 @@ Client configuration (any MCP host that launches stdio servers):
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `home_security_status` | `home_id`, `lang` (en, hi, ta) | Status and `status_meaning` (a plain sentence; for `notice` it says the home is not under attack), open incidents, open notices, readiness, witnesses online, campaigns, latest incident with kind, evidence and explanation |
-| `fleet_incidents` | `home_id`, `building_id`, `type`, `severity`, `min_severity`, `attacker_fp`, `since`, `until`, `kind`, `limit` | Incidents with kind, escalation flag and evidence, newest first |
+| `home_security_status` | `home_id`, `lang` (en, hi, ta) | Status and `status_meaning` (a plain sentence; for `notice` it says the home is not under attack), open incidents, open notices, acknowledged, readiness, witnesses online, campaigns, the home's `allowlist` (as served by `/v1/homes/{id}/allowlist`), latest incident with kind, triage state, evidence and explanation |
+| `fleet_incidents` | `home_id`, `building_id`, `type`, `severity`, `min_severity`, `attacker_fp`, `since`, `until`, `kind`, `limit` | Incidents with kind, escalation flag, triage `state` and `triage`, and evidence, newest first |
 | `fleet_campaigns` | `window_hours`, `min_homes`, `active_only` | Campaigns with homes, buildings, time span and whether they are confirmed |
 | `home_migration_plan` | `home_id`, `lang` | Score, mode, blocking devices with missing capabilities, ordered steps, the steps as text and short step labels |
 | `fleet_readiness` | `limit` | Score distribution, security modes, device verdicts and the ranked blocking device models |
 | `fleet_summary` | none | Headline figures: homes, open incidents, open notices and homes to confirm, active confirmed and unconfirmed campaigns, readiness |
 
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
+The tools read triage state and allowlists but cannot write them: there is no triage tool,
+on stdio or at `/mcp`. They see global triage only, never a demo visitor's session.
 The MCP SDK used is `mcp` 2.x (`MCPServer`).
 
 ## Remote MCP (streamable HTTP)
@@ -319,7 +418,10 @@ summary counts), campaign windowing and splitting, readiness ranking and
 tie-breaks, explanation templates in three languages, the seed command, the
 development seed generator, the MCP tools in memory, over a real stdio subprocess and
 over streamable HTTP at `/mcp` (with the per-client limit), hosting (read-only ingest,
-serving the dashboard), the live replay (time shifting, looping with fresh IDs, the
+serving the dashboard), triage (known neighbour, acknowledge, resolve, reopen, suppression
+of later notices, the allowlist shape and its use by the edge home state, alarms that block or
+revoke an allowlist entry, bad requests, session-scoped writes in read-only mode with expiry
+and caps, the per-client write limit, triage in the MCP tools), the live replay (time shifting, looping with fresh IDs, the
 contract check on replayed events, retention and the row cap, the health flag), the
 event feed, the operator assistant and machine translation.
 

@@ -5,6 +5,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 
 import { useFleetClock } from "@/components/app-shell"
 import { ApiError, Eyebrow, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
+import { AllowlistCard, TriageActions, TriageBadge } from "@/components/triage"
 import {
   Combobox,
   ComboboxContent,
@@ -173,14 +174,15 @@ function IncidentTimeline({
       {incidents.map((i, idx) => {
         const active = i.event_id === selected
         return (
+          <div key={i.event_id} className={cn("rounded-2xl", active && "bg-accent")}>
           <button
-            key={i.event_id}
             type="button"
             onClick={() => onSelect(i.event_id)}
             aria-pressed={active}
             className={cn(
               "grid grid-cols-[4.5rem_1rem_1fr] gap-x-2 rounded-2xl px-2.5 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-              active ? "bg-accent" : "hover:bg-muted"
+              "w-full",
+              active ? "" : "hover:bg-muted"
             )}
           >
             <span className="flex flex-col font-mono text-[12px]">
@@ -207,6 +209,7 @@ function IncidentTimeline({
                 <span className="font-semibold">{incidentLabel(i)}</span>
                 <KindBadge kind={i.kind} />
                 {i.escalated ? <Badge variant="critical">Escalated to alarm</Badge> : null}
+                <TriageBadge incident={i} />
                 <span className="ml-auto font-mono text-muted-foreground">score {pct(i.score)}</span>
               </span>
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
@@ -221,6 +224,10 @@ function IncidentTimeline({
               </span>
             </span>
           </button>
+          {active ? (
+            <TriageActions incident={i} className="pr-2.5 pb-2.5 pl-[calc(4.5rem+1rem+1.75rem)]" />
+          ) : null}
+          </div>
         )
       })}
     </div>
@@ -315,7 +322,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
   const isTemplate = LANGS.some((l) => l.value === lang)
   const e = ex.data
   return (
-    <Card className="self-start xl:col-span-5">
+    <Card>
       <CardHeader>
         <CardTitle>Plain-language explanation</CardTitle>
         <CardDescription>
@@ -605,7 +612,7 @@ export function HomePage() {
               <CardTitle>Incident timeline</CardTitle>
               <CardDescription>
                 Evil twins, downgrade attempts and same-name networks to confirm, newest first. A notice ("To confirm") is a new
-                network with this home's name and no sign of harm. Select one to see its evidence.
+                network with this home's name and no sign of harm. Select one to see its evidence and to triage it.
               </CardDescription>
               <CardAction>
                 <Badge variant="secondary" className="font-mono">{h.incidents.length}</Badge>
@@ -645,7 +652,10 @@ export function HomePage() {
             </Card>
           ) : null}
         </div>
-        <ExplanationCard eventId={explainId} label={explainLabel} />
+        <div className="flex min-w-0 flex-col gap-4 xl:col-span-5">
+          <AllowlistCard home={h} />
+          <ExplanationCard eventId={explainId} label={explainLabel} />
+        </div>
       </div>
       <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         <DevicesCard home={h} />
