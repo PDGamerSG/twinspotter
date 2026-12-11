@@ -359,7 +359,7 @@ def fleet_whatif(store: Store, limit: int = 10) -> dict[str, Any]:
     reports = _latest_reports(store)
     acc: dict[str, dict[str, Any]] = {
         t: {"ready": 0, "one": 0, "low_only": 0, "already": 0, "devices": dict.fromkeys(STATUSES, 0),
-            "uncertain": 0, "models": {}}
+            "uncertain": 0, "low": 0, "models": {}}
         for t in TARGETS
     }
     modes: dict[str, int] = defaultdict(int)
@@ -371,6 +371,7 @@ def fleet_whatif(store: Store, limit: int = 10) -> dict[str, Any]:
             for st in STATUSES:
                 a["devices"][st] += s[st]
             a["uncertain"] += s["uncertain"]
+            a["low"] += sum(1 for d in t["devices"] if d["confidence"] == "low")
             if t["is_current"]:
                 a["already"] += 1
             blocked = [d for d in t["devices"] if d["status"] == "blocked"]
@@ -409,6 +410,7 @@ def fleet_whatif(store: Store, limit: int = 10) -> dict[str, Any]:
             "homes_already_on": a["already"],
             "devices": a["devices"],
             "devices_uncertain": a["uncertain"],
+            "devices_low_confidence": a["low"],
             "rule": RULES.get(t, {}).get("rule") if t != "current" else "Each home's own mode, as a baseline.",
             "blocking_models": [
                 {"vendor": m["vendor"], "model_hint": m["model_hint"], "homes": len(m["homes"]),

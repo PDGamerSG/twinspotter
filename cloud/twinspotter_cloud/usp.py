@@ -209,6 +209,10 @@ def render_plan(report: dict[str, Any], allowlist: dict[str, Any] | None, target
             action = step["action"]
             if action in STEP_MAP:
                 for param, value, note in STEP_MAP[action]:
+                    if action == "require_pmf" and report["security_mode"] == "WPA3-transition":
+                        note = ("TR-181 defines MFPConfig for WPA2-Personal and the WPA3 modes, not for "
+                                "WPA3-Personal-Transition, where PMF is optional by design. Send it together with "
+                                "the ModeEnabled step; in WPA3 modes it MUST be Required.")
                     ops.append(_op(len(ops) + 1, obj, param, value, step["step"], action, note))
             else:
                 m = MANUAL.get(action, {"note": "No data-model mapping for this step; do it by hand.", "objects": []})

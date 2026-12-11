@@ -158,6 +158,8 @@ def test_fleet_totals_equal_the_sum_of_home_results(store):
     by = {t["target"]: t for t in fleet["targets"]}
     assert by["wpa3_only"]["homes_ready"] == 2
     assert by["wpa3_compatibility"]["homes_ready"] == 4
+    # RSN Override support is unknown for the five WPA3-capable devices; the four without SAE are medium
+    assert by["wpa3_compatibility"]["devices_low_confidence"] == 5
     top = by["wpa3_only"]["blocking_models"][0]
     assert (top["vendor"], top["model_hint"]) == ("Acme", "legacy_plug")
     assert top["homes"] == 2
