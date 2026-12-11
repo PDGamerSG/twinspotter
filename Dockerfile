@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir ./cloud
 COPY bench/results/demo_events.jsonl data/demo_events.jsonl
 COPY bench/results/showcase_events.jsonl data/showcase_events.jsonl
 COPY --from=dashboard /app/dashboard/dist site/
+COPY bench/results/summary.md site/benchmark-summary.txt
 
 ENV TWINSPOTTER_DB=/tmp/fleet.db \
     TWINSPOTTER_STATIC_DIR=/app/site \
