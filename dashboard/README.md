@@ -13,9 +13,31 @@ Fleet API (`../cloud`) and has three views:
 - **Campaigns** (`/campaigns`): homes that saw the same transmitter, with a per-home
   timeline and a 6 h / 24 h / 72 h correlation window switch.
 
+Two optional features follow what the API reports, so the dashboard needs no settings of
+its own:
+
+- **Operator assistant** (side sheet, opened from "Ask the assistant" in the header on
+  every view). A language-model operator assistant on the Claude API that answers from
+  read-only fleet queries. The button appears only when `GET /v1/assistant/status`
+  reports `enabled: true` (the API has `ANTHROPIC_API_KEY`). The panel shows the model,
+  the questions left today, four suggested questions built from the current data, and an
+  answer-language picker. Each answer has a collapsed "Grounded in fleet data" list of
+  the queries it used (tool, arguments, short result). Limit and service errors show as
+  an alert in the thread. `?assistant=open` on any URL opens the panel on load.
+- **More explanation languages.** The Home view's language switch always offers English,
+  हिन्दी and தமிழ் (fixed templates). When `GET /v1/explain/languages` reports machine
+  translation (the API has `SARVAM_API_KEY`), a "More languages" menu adds Bengali,
+  Telugu, Marathi, Kannada, Malayalam, Gujarati, Punjabi and Odia under a "Machine
+  translated" heading. A machine-translated explanation carries a "Machine translated"
+  badge; if the API withheld the translation because an identifier or number changed,
+  the card shows the English text under a "Translation withheld" notice with the reason.
+
 Stack: Vite, React 19, TypeScript, Tailwind CSS 4, shadcn/ui (Base UI primitives,
 installed with `shadcn` CLI into `src/components/ui`), recharts through the shadcn
-`chart` component, NumberFlow, react-router.
+`chart` component, NumberFlow, react-router. The assistant panel is composed from the
+shadcn chat primitives that the AI Elements Base UI patterns use (`sheet`,
+`message-scroller`, `message`, `bubble`, `trace`, `input-group`), installed with the
+shadcn CLI and styled by the same tokens as the rest of the dashboard.
 
 ## Install
 
@@ -71,7 +93,9 @@ pnpm preview        # serves dist/ on 5273 with the same /v1 proxy
   (compact controls, dense tables), then re-themed.
 - **Motion**: one animated moment per page. Fleet: the headline figures count up once
   (NumberFlow). Campaigns: a slow pulse on campaigns that are still active (disabled
-  with reduced motion). Home: none.
+  with reduced motion). Home: none. The assistant sheet uses the stock sheet slide and
+  a shimmer on the "Querying fleet data" line while a question runs; both are component
+  defaults, and the shimmer is off with reduced motion.
 - **Honesty labels**: a "Simulated data" badge in the header and a footer note on every
   page; every time is UTC; "open" and "active" are defined in the footer.
 - Theme: the header button or the `D` key switches light and dark.

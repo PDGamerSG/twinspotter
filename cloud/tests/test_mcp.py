@@ -13,7 +13,14 @@ from twinspotter_cloud.mcp_server import build_server
 from twinspotter_cloud.seed import seed_file
 from twinspotter_cloud.store import Store
 
-TOOLS = {"home_security_status", "fleet_incidents", "fleet_campaigns", "home_migration_plan"}
+TOOLS = {
+    "home_security_status",
+    "fleet_incidents",
+    "fleet_campaigns",
+    "home_migration_plan",
+    "fleet_readiness",
+    "fleet_summary",
+}
 
 
 @pytest.fixture
@@ -31,7 +38,7 @@ async def client(mcp_store):
 
 
 @pytest.mark.anyio
-async def test_lists_the_four_tools_with_descriptions(client):
+async def test_lists_the_six_tools_with_descriptions(client):
     tools = (await client.list_tools()).tools
     assert {t.name for t in tools} == TOOLS
     for t in tools:
@@ -136,3 +143,13 @@ async def test_stdio_server_lists_and_answers(tmp_path):
         assert names == TOOLS
         r = await c.call_tool("fleet_campaigns", {})
         assert r.structured_content["campaigns"][0]["attacker_fp"] == "fp-9c41d2a7"
+
+
+@pytest.mark.anyio
+async def test_fleet_readiness_and_summary(client):
+    r = await client.call_tool("fleet_readiness", {"limit": 1})
+    assert r.structured_content["median_score"] == 62
+    assert len(r.structured_content["blocking_models"]) == 1
+    r = await client.call_tool("fleet_summary", {})
+    assert r.structured_content["active_campaigns"] == 1
+    assert r.structured_content["homes_total"] == 2

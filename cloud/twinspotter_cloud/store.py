@@ -28,6 +28,18 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS events_home ON events(home_id, ts_epoch);
 CREATE INDEX IF NOT EXISTS events_type ON events(type, ts_epoch);
 CREATE INDEX IF NOT EXISTS events_fp ON events(attacker_fp, ts_epoch);
+CREATE TABLE IF NOT EXISTS translations (
+    event_id         TEXT NOT NULL,
+    lang             TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    body             TEXT NOT NULL,
+    created_at       TEXT NOT NULL,
+    PRIMARY KEY (event_id, lang, template_version)
+);
+CREATE TABLE IF NOT EXISTS assistant_usage (
+    day      TEXT PRIMARY KEY,
+    requests INTEGER NOT NULL
+);
 """
 
 
@@ -67,6 +79,7 @@ class Store:
     def reset(self) -> None:
         with self._lock:
             self._conn.execute("DELETE FROM events")
+            self._conn.execute("DELETE FROM translations")
             self._conn.commit()
 
     def ingest(self, events: Iterable[Any]) -> IngestResult:
@@ -142,3 +155,41 @@ class Store:
 
     def max_epoch(self) -> float | None:
         return self.scalar("SELECT MAX(ts_epoch) FROM events")
+
+    # ---- translation cache -------------------------------------------------------------
+
+    def get_translation(self, event_id: str, lang: str, version: str) -> dict[str, Any] | None:
+        body = self.scalar(
+            "SELECT body FROM translations WHERE event_id = ? AND lang = ? AND template_version = ?",
+            (event_id, lang, version),
+        )
+        return json.loads(body) if body else None
+
+    def put_translation(self, event_id: str, lang: str, version: str, body: dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO translations VALUES (?,?,?,?,?)",
+                (event_id, lang, version, json.dumps(body, ensure_ascii=False),
+                 format_utc(datetime.now(timezone.utc))),
+            )
+            self._conn.commit()
+
+    # ---- assistant daily cap -----------------------------------------------------------
+
+    def assistant_requests(self, day: str) -> int:
+        return self.scalar("SELECT requests FROM assistant_usage WHERE day = ?", (day,)) or 0
+
+    def take_assistant_request(self, day: str, limit: int) -> bool:
+        """Count one assistant request against the day's cap. False (and no count) when the cap is reached."""
+        with self._lock:
+            row = self._conn.execute("SELECT requests FROM assistant_usage WHERE day = ?", (day,)).fetchone()
+            used = row["requests"] if row else 0
+            if used >= limit:
+                return False
+            self._conn.execute(
+                "INSERT INTO assistant_usage(day, requests) VALUES (?, 1) "
+                "ON CONFLICT(day) DO UPDATE SET requests = requests + 1",
+                (day,),
+            )
+            self._conn.commit()
+            return True

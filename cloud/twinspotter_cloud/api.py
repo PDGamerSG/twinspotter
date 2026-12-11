@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
-from typing import Literal
+from typing import Any, Callable, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,6 +13,8 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import __version__
 from . import config
+from . import translate
+from .assistant import Assistant, AssistantError, AssistantSettings, client_key
 from .config import db_path
 from .contract import ContractError, parse_utc
 from .explain import explain_event
@@ -38,15 +41,31 @@ def create_app(
     *,
     read_only: bool | None = None,
     static_dir: Path | None = None,
+    assistant_client: Any | None = None,
+    assistant_settings: AssistantSettings | None = None,
+    translator: translate.Translator | None = None,
+    clock: Callable[[], float] | None = None,
 ) -> FastAPI:
     """Build the API. `read_only` switches off HTTP ingest; `static_dir` serves the built dashboard.
 
     Both default to the environment (TWINSPOTTER_READ_ONLY, TWINSPOTTER_STATIC_DIR).
+    The operator assistant is on when `assistant_client` is given or ANTHROPIC_API_KEY is set;
+    machine translation is on when `translator` is given or SARVAM_API_KEY is set. Read-only mode
+    does not affect either: both only read the event data.
     """
     store = store or Store(db_path())
     read_only = config.read_only() if read_only is None else read_only
     static_dir = config.static_dir() if static_dir is None else static_dir
     q = Queries(store)
+    clock = clock or time.time
+    if assistant_client is None:
+        assistant = Assistant.from_env(store, clock)
+        if assistant_settings is not None:
+            assistant = Assistant(store, assistant.client, assistant_settings, clock)
+    else:
+        assistant = Assistant(store, assistant_client, assistant_settings or AssistantSettings.from_env(), clock)
+    if translator is None and config.sarvam_api_key():
+        translator = translate.SarvamTranslator(config.sarvam_api_key())
     app = FastAPI(
         title="TwinSpotter Fleet API",
         version=__version__,
@@ -143,12 +162,56 @@ def create_app(
     def readiness(limit: int = Query(20, ge=0, le=500)):
         return q.readiness(limit=limit)
 
+    @app.get("/v1/explain/languages")
+    def explain_languages():
+        """Languages offered for explanations. Machine-translated ones appear only with SARVAM_API_KEY."""
+        return {
+            "machine_translation_enabled": translator is not None,
+            "languages": translate.languages(translator is not None),
+        }
+
     @app.get("/v1/explain/{event_id}")
-    def explain(event_id: str, lang: Literal["en", "hi", "ta"] = "en"):
+    def explain(event_id: str, lang: str = "en"):
+        """Fixed templates for en, hi, ta. Other Indian languages are machine-translated from the English
+        template output when SARVAM_API_KEY is set, and withheld (English returned, flagged) if any
+        identifier or number does not come through unchanged."""
+        if lang not in translate.NAMES:
+            raise HTTPException(422, f"lang must be one of {', '.join(translate.NAMES)}")
+        if lang not in translate.TEMPLATE_LANGS and translator is None:
+            raise HTTPException(
+                422, f"{translate.NAMES[lang]} needs machine translation, which is off here (set SARVAM_API_KEY)"
+            )
         ev = store.get(event_id)
         if ev is None:
             raise HTTPException(404, f"unknown event {event_id}")
-        return explain_event(ev, lang)
+        if lang in translate.TEMPLATE_LANGS:
+            return {
+                **explain_event(ev, lang),
+                "requested_lang": lang,
+                "source": "template",
+                "translation_withheld": False,
+                "withheld_reason": None,
+            }
+        return translate.translate_explanation(explain_event(ev, "en"), lang, translator, store)
+
+    @app.get("/v1/assistant/status")
+    def assistant_status():
+        return assistant.status()
+
+    @app.post("/v1/assistant")
+    async def assistant_ask(request: Request):
+        """Ask the operator assistant a question about the fleet. Body: {question, lang?, history?}.
+        The answer lists every tool call it is grounded in. 503 when the assistant is off,
+        429 over the per-client or daily limit."""
+        try:
+            body = json.loads(await request.body() or b"null")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            body = None
+        peer = request.client.host if request.client else None
+        try:
+            return await assistant.ask(body, client_key(dict(request.headers), peer))
+        except AssistantError as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status, headers=exc.headers)
 
     @app.exception_handler(ContractError)
     async def _contract_error(_: Request, exc: ContractError):
