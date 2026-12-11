@@ -443,6 +443,8 @@ def create_app(
     app.include_router(household_router(store, queries_for, sessions, session_triage, clock))
     from .privacy import build_router as privacy_router  # data manifest, retention, per-home export and erase
     app.include_router(privacy_router(store, queries_for, read_only=read_only, replay=replay, clock=clock))
+    from .search import build_router as search_router  # fleet-wide search for the command menu
+    app.include_router(search_router(store))
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
 
