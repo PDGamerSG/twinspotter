@@ -63,6 +63,17 @@ log = logging.getLogger("twinspotter.store")
 Listener = Callable[[list[dict[str, Any]]], None]
 
 
+# Known-neighbour triage rows whose BSSID raised an alarm (in the same home) among the events matching `{cond}`
+# (on alias `e`). Run before those events are deleted: the alarm revokes the allowlist entry, and once the alarm is
+# gone nothing else would, so the BSSID would silently return to `known_neighbours` (privacy.py does the same).
+_DROP_REVOKED_ALLOWLIST = (
+    "DELETE FROM triage WHERE state = 'known_neighbour' AND subject_bssid IS NOT NULL AND EXISTS ("
+    "SELECT 1 FROM events e WHERE e.home_id = triage.home_id AND e.severity = 'critical' "
+    "AND e.type IN ('twin_detected', 'downgrade_attempt') "
+    "AND lower(json_extract(e.body, '$.subject_bssid')) = lower(triage.subject_bssid) AND {cond})"
+)
+
+
 def canonical(ev: dict[str, Any]) -> str:
     return json.dumps(ev, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -223,7 +234,8 @@ class Store:
 
     def prune(self, before_epoch: float, max_events: int | None = None) -> int:
         """Delete events older than `before_epoch`, except the newest readiness report of each home, then
-        the oldest events beyond `max_events` (heartbeats first). Returns the number of events deleted."""
+        the oldest events beyond `max_events` (heartbeats first). Returns the number of events deleted.
+        An allowlist entry revoked by a deleted alarm is deleted with it (see `_DROP_REVOKED_ALLOWLIST`)."""
         keep = (
             "SELECT event_id FROM (SELECT event_id, ROW_NUMBER() OVER "
             "(PARTITION BY home_id ORDER BY ts_epoch DESC, event_id DESC) AS rn "
@@ -231,6 +243,7 @@ class Store:
         )
         with self._lock:
             cur = self._conn.cursor()
+            cur.execute(_DROP_REVOKED_ALLOWLIST.format(cond="e.ts_epoch < ?"), (before_epoch,))
             deleted = cur.execute(
                 f"DELETE FROM events WHERE ts_epoch < ? AND event_id NOT IN ({keep})", (before_epoch,)
             ).rowcount
@@ -239,11 +252,9 @@ class Store:
                 for where in ("type = 'heartbeat'", f"event_id NOT IN ({keep})"):
                     if over <= 0:
                         break
-                    n = cur.execute(
-                        f"DELETE FROM events WHERE event_id IN "
-                        f"(SELECT event_id FROM events WHERE {where} ORDER BY ts_epoch, event_id LIMIT ?)",
-                        (over,),
-                    ).rowcount
+                    doomed = f"SELECT event_id FROM events WHERE {where} ORDER BY ts_epoch, event_id LIMIT ?"
+                    cur.execute(_DROP_REVOKED_ALLOWLIST.format(cond=f"e.event_id IN ({doomed})"), (over,))
+                    n = cur.execute(f"DELETE FROM events WHERE event_id IN ({doomed})", (over,)).rowcount
                     deleted += n
                     over -= n
             if deleted:
