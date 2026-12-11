@@ -7,7 +7,7 @@ from twinspotter_edge.events import validate_event
 from twinspotter_edge.params import Params
 from twinspotter_edge.witness import Evidence, HomeState, Witness
 
-P = Params(theta=0.6, theta_foreign=0.6, theta_downgrade=0.6, imp_rssi_min=-70.0)
+P = Params(theta=0.6, theta_downgrade=0.6, imp_rssi_min=-70.0)
 
 
 def mk(check, wid="node-1", subject=GW, t=T0 + 200, weight=0.5, **kw):
@@ -54,14 +54,15 @@ def test_one_event_per_incident_then_new_incident_after_quiet():
 
 def test_gated_evidence_needs_strong_signal():
     _, _, c = setup()
-    weak = mk("ssid_impersonation", subject="02:00:00:00:00:01", weight=0.6, value=-80.0, gated=True, cloned=False)
-    c.add([weak, mk("rsn_downgrade", subject="02:00:00:00:00:01", weight=0.7, value=-80.0, gated=True, cloned=False)])
+    sub1, sub2 = "02:00:00:00:00:01", "02:00:00:00:00:02"
+    c.add([mk("element_copy", subject=sub1, weight=0.5, value=-80.0, gated=True, cloned=False),
+           mk("rsn_downgrade", subject=sub1, weight=0.7, value=-80.0, gated=True, cloned=False)])
     assert c.decide(T0 + 200) == []
-    strong = mk("ssid_impersonation", subject="02:00:00:00:00:02", weight=0.6, value=-60.0, gated=True, cloned=False,
-                security="OPEN")
-    c.add([strong, mk("ie_mismatch", subject="02:00:00:00:00:02", weight=0.3, value=-60.0, gated=True, cloned=False)])
+    c.add([mk("element_copy", subject=sub2, weight=0.5, value=-60.0, gated=True, cloned=False, security="OPEN"),
+           mk("client_capture", subject=sub2, weight=0.6, cloned=False)])
     evs = c.decide(T0 + 200)
     assert len(evs) == 1 and evs[0]["bssid_cloned"] is False and evs[0]["advertised_security"] == "OPEN"
+    assert evs[0]["severity"] == "critical"     # an alarm on a BSSID of its own is never a warning
 
 
 def test_downgrade_event_carries_client_id():
@@ -144,12 +145,12 @@ def test_time_to_detect_counts_from_the_deciding_evidence_only():
 
 def test_unknown_bssid_incidents_use_their_own_threshold():
     state = HomeState(HOME, P, learning_until=T0 + 60)
-    strict = P.with_tuned(theta=0.6, theta_foreign=0.9)
+    strict = P.with_tuned(theta=0.6, theta_alarm=0.9)
     c = Consensus(state, {"gw": None}, strict)
     sub = "02:00:00:00:00:09"
-    c.add([mk("ssid_impersonation", subject=sub, weight=0.6, value=-50.0, gated=True, cloned=False),
+    c.add([mk("rsn_downgrade", subject=sub, weight=0.7, value=-50.0, gated=True, cloned=False),
            mk("element_copy", subject=sub, weight=0.5, value=-50.0, gated=True, cloned=False)])
-    assert c.decide(T0 + 200) == []          # 0.80 < theta_foreign 0.9, although above theta 0.6
+    assert [e["type"] for e in c.decide(T0 + 200)] == ["downgrade_attempt"]   # harm 0.85 < theta_alarm 0.9
     c.add([mk("seq_interleave", weight=0.5), mk("rssi_geometry", weight=0.5)])
     evs = c.decide(T0 + 200)                 # home BSSID: 0.75 >= theta 0.6
     assert [e["subject_bssid"] for e in evs] == [GW]

@@ -64,18 +64,29 @@ Home configuration (supplied by the controller in a deployment):
 {"home_id": "home-0042", "building_id": "bldg-07", "ssid": "Sharma_Home", "security_mode": "WPA3-transition",
  "aps": [{"witness_id": "gw", "bssid": "a4:91:b1:22:33:44", "role": "gateway"},
          {"witness_id": "node-1", "bssid": "a4:91:b1:22:33:45", "role": "mesh_node"}],
- "learning_s": 120}
+ "learning_s": 120, "known_neighbours": ["3c:84:6a:12:34:56"]}
 ```
+
+`known_neighbours` (optional) lists BSSIDs of genuine neighbours that use the same SSID; they never raise a notice
+or an alarm.
+
+Twins with a BSSID of their own are handled in two tiers. The first sight after learning of a new BSSID with the
+home SSID raises one **notice** per BSSID per home (`twin_detected`, severity `warning`, `bssid_cloned` false), a
+prompt to confirm it, because from the radio alone it looks the same as a same-name neighbour. An **alarm**
+(severity `critical`) needs evidence of harm: deauthentication in a home access point's name that it did not send
+(`spoofed_deauth`), a home client that joins it and stays (`client_capture`), security weak enough to harm a home
+device (`rsn_downgrade`) or a copy of the home's beacon elements (`element_copy`).
 
 ## Run the benchmark
 
 ```sh
-python -m bench.run            # full run (about 15-25 min on a 10-core laptop)
-python -m bench.run --quick    # small seed sets, pipeline check only
+python -m bench.run --eval-seeds 4000-4149     # full run (about 15 min on a 10-core laptop)
+python -m bench.run --dev-only --out /tmp/dev  # development seeds and tuning only
+python -m bench.run --quick                    # small seed sets, pipeline check only
 ```
 
-It simulates development seeds, tunes the three consensus thresholds on them, freezes them, then runs evaluation
-seeds that tuning never saw, and writes:
+It simulates development seeds, tunes the consensus thresholds on them, freezes them, then runs evaluation
+seeds that tuning never saw (ranges used by earlier published runs are refused), and writes:
 
 - `bench/results/results.json`: every number, with seed ranges and the frozen parameters
 - `bench/results/summary.md`: tables, failures, assumptions and limits
@@ -91,8 +102,8 @@ All detection and false-alarm numbers are simulation results; resource numbers a
 | `capture.py` | `PcapSource`, `LiveSource`; radiotap and 802.11 parsing into `Frame` |
 | `features.py` | element fingerprint, RSN parsing, security labels, sequence steps, clock skew, interleaving statistics |
 | `profile.py` | learned profile per witness and home BSSID; slow updates; re-basing after a clean shift |
-| `witness.py` | per-witness checks: `self_bssid`, `seq_interleave`, `skew_bimodal`, `ie_mismatch`, `rssi_geometry` (one witness), `ssid_impersonation`, `rsn_downgrade`, `client_downgrade` |
-| `consensus.py` | the cross-witness signal-vector form of `rssi_geometry`, scoring, incidents, decisions |
+| `witness.py` | per-witness checks: `self_bssid`, `seq_interleave`, `skew_bimodal`, `ie_mismatch`, `rssi_geometry` (one witness), `new_same_ssid_bssid`, `spoofed_deauth`, `client_capture`, `element_copy`, `stronger_than_neighbours`, `rsn_downgrade`, `client_downgrade` |
+| `consensus.py` | the cross-witness signal-vector form of `rssi_geometry`, scoring, incidents, notices and alarms |
 | `readiness.py` | association-request parsing, device verdicts, home score, migration plan |
 | `events.py` | contract event builders and validator |
 | `engine.py`, `params.py`, `cli.py` | orchestration, parameters, command line |

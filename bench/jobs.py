@@ -18,6 +18,12 @@ from twinspotter_sim import build_run, write_run
 
 DEPLOYMENTS = {"gw": ["gw"], "gw+1": ["gw", "node-1"], "gw+2": ["gw", "node-1", "node-2"]}
 INCIDENT_TYPES = ("twin_detected", "downgrade_attempt")
+
+
+def is_notice(ev: dict) -> bool:
+    """The cloud's definition, used everywhere in the benchmark: a `twin_detected` event with severity `warning`
+    on a BSSID that is not one of the home's. Every other incident event is an alarm."""
+    return ev["type"] == "twin_detected" and ev["severity"] == "warning" and ev["bssid_cloned"] is False
 # ablations: what if the attacker could hide some properties perfectly
 ABLATIONS = {
     "no_seq_clock": ("seq_interleave", "skew_bimodal"),
@@ -26,6 +32,7 @@ ABLATIONS = {
 
 
 def replay(home: dict, witnesses: list, log: list, P: Params, drop: tuple = ()) -> list[dict]:
+    """Returns contract events (notices and alarms)."""
     """Re-run consensus on a recorded evidence stream with other thresholds or without some checks."""
     state = HomeState(home, P, learning_until=0.0)
     cons = Consensus(state, {w: None for w in witnesses}, P)
@@ -39,41 +46,33 @@ def replay(home: dict, witnesses: list, log: list, P: Params, drop: tuple = ()) 
 
 
 class _ScoreRecorder(Consensus):
-    """Consensus that records each incident's score time series instead of deciding.
+    """Consensus that records each incident's alarm scores per class instead of deciding.
 
     Incident lifetime depends only on which evidence passes the signal gate, never on the
-    decision thresholds, so one recording gives the exact decisions for every threshold."""
+    decision thresholds, so one recording gives the exact decisions for every threshold.
+    Notices depend on neither (fixed witness gate, never tuned) and are recorded as they fall."""
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.series: list = []   # (subject, incident start, t, twin score, downgrade score)
+        self.series: list = []    # (subject, incident start, t, [(class, event type, score)])
+        self.notices: list = []   # (subject, t)
 
     def decide(self, now: float) -> list:
-        from twinspotter_edge.consensus import Incident, _score
-        from twinspotter_edge.witness import DOWNGRADE_CHECKS, TWIN_CHECKS
-        P = self.P
-        while self.buf and self.buf[0].t < now - P.evidence_window_s:
-            self.buf.popleft()
-        by_subject: dict = {}
-        for e in self.buf:
-            if self._passes(e):
-                by_subject.setdefault(e.subject, []).append(e)
-        for s in [s for s, inc in self.incidents.items() if now - inc.last_t > P.incident_quiet_s]:
-            del self.incidents[s]
-        for subject, items in by_subject.items():
-            inc = self.incidents.get(subject)
-            if inc is None:
-                inc = self.incidents[subject] = Incident(subject, now)
-            inc.last_t = max(inc.last_t, max(e.t for e in items))
-            self.series.append((subject, inc.start, now, _score([e for e in items if e.check in TWIN_CHECKS]),
-                                _score([e for e in items if e.check in DOWNGRADE_CHECKS])))
+        for subject, items in self._gather(now).items():
+            inc = self._incident(subject, items, now)
+            if self.notice_items(subject, items):
+                self.noticed.add(subject)
+                self.notices.append((subject, now))
+            self.series.append((subject, inc.start, now,
+                                [(cls, etype, score) for cls, etype, score, _ in self.classify(subject, items)]))
         return []
 
 
 def grid_from_log(home: dict, witnesses: list, log: list, base: Params, thresholds: list, gates: list) -> dict:
-    """{"thr|gate": [(type, subject, t, class)]} for every threshold and signal gate, from one recording per gate.
-    class: "C" twin event on a home BSSID (decided by theta), "F" twin event on another BSSID (theta_foreign),
-    "D" downgrade event (theta_downgrade)."""
+    """{"thr|gate": [(type, subject, t, class)]} alarms for every threshold and signal gate, from one recording per
+    gate, plus "notices": [(type, subject, t, "N")] (independent of both).
+    class: "C" twin alarm on a home BSSID (decided by theta), "F" twin alarm on a BSSID of its own (theta_alarm),
+    "D" downgrade alarm (theta_downgrade)."""
     out = {}
     for gate in gates:
         P = base.with_tuned(imp_rssi_min=gate)
@@ -82,24 +81,29 @@ def grid_from_log(home: dict, witnesses: list, log: list, base: Params, threshol
             if evs:
                 rec.add(evs)
                 rec.decide(t)
+        out["notices"] = [("twin_detected", s, t, "N") for s, t in rec.notices]
         for thr in thresholds:
             dec, seen = [], set()
-            for subject, start, t, ts, ds in rec.series:
-                cls = "C" if subject in rec.state.bssids else "F"
-                for typ, sc in (("twin_detected", ts), ("downgrade_attempt", ds)):
+            for subject, start, t, scores in rec.series:
+                for cls, typ, sc in scores:
                     key = (subject, start, typ)
                     if sc >= thr and key not in seen:
                         seen.add(key)
-                        dec.append((typ, subject, t, cls if typ == "twin_detected" else "D"))
+                        dec.append((typ, subject, t, cls))
             out[f"{thr:.2f}|{gate:.0f}"] = dec
     return out
+
+
+def decisions(evs: list) -> list:
+    """Compact decisions from contract events: (type, subject, t, notice)."""
+    return [(e["type"], e["subject_bssid"], _decision_t(e), is_notice(e)) for e in evs]
 
 
 def _compact(ev: dict) -> dict:
     return {"type": ev["type"], "subject": ev["subject_bssid"], "ts": ev["ts"], "score": ev["score"],
             "heard": ev["witnesses_heard"], "checks": sorted({e["check"] for e in ev["evidence"]}),
             "fp": ev["attacker_fp"], "ttd_ms": ev["time_to_detect_ms"], "cloned": ev["bssid_cloned"],
-            "security": ev["advertised_security"], "severity": ev["severity"]}
+            "security": ev["advertised_security"], "severity": ev["severity"], "notice": is_notice(ev)}
 
 
 def _decision_t(ev: dict) -> float:
@@ -110,8 +114,9 @@ def _truth_summary(truth: dict) -> dict:
     keep = ("scenario", "seed", "kind", "duration_s", "base_time", "security_mode", "attack", "benign_events",
             "witness_stats", "construction", "router_model")
     t = {k: truth.get(k) for k in keep}
-    t["benign_events"] = [e for e in truth["benign_events"] if e["type"] != "client_roam"]
+    t["benign_events"] = [e for e in truth["benign_events"] if e["type"] not in ("client_roam", "genuine_deauth")]
     t["n_roams"] = sum(1 for e in truth["benign_events"] if e["type"] == "client_roam")
+    t["n_genuine_deauth"] = sum(1 for e in truth["benign_events"] if e["type"] == "genuine_deauth")
     return t
 
 
@@ -166,12 +171,10 @@ def run_job(job: dict) -> dict:
                 if job.get("ablations"):
                     d["ablations"] = {}
                     for name, drop in ABLATIONS.items():
-                        evs = replay(home, wids, res.evidence_log, base, drop)
-                        d["ablations"][name] = [(e["type"], e["subject_bssid"], _decision_t(e)) for e in evs]
+                        d["ablations"][name] = decisions(replay(home, wids, res.evidence_log, base, drop))
                 if job.get("alt_params"):
                     alt = Params.from_dict(job["alt_params"])
-                    evs = replay(home, wids, res.evidence_log, alt)
-                    d.setdefault("ablations", {})["sensitive_point"] = [(e["type"], e["subject_bssid"], _decision_t(e)) for e in evs]
+                    d.setdefault("ablations", {})["sensitive_point"] = decisions(replay(home, wids, res.evidence_log, alt))
                 if job.get("keep_events"):
                     d["events"] = res.events
             out["deployments"][dep] = d
