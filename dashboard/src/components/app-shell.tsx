@@ -80,6 +80,7 @@ export function AppShell() {
                 <Nav />
               </div>
               <div className="ml-auto flex items-center gap-2">
+                <Link to="/how-it-works" className="hidden rounded-full px-2 text-[13px] font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 xl:inline">How it works</Link>
                 <LiveIndicator className="hidden sm:inline-flex" />
                 <span
                   className="inline-flex h-7 items-center rounded-full border border-dashed border-foreground/30 px-3 text-[12px] font-medium whitespace-nowrap"

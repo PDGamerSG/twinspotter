@@ -8,6 +8,14 @@ front of it. It reads everything from the Fleet API (`../cloud`).
   motion), how it works (Witness, Ready, Fleet), alarm versus "To confirm", the measured
   results labelled "Simulation" (numbers only from `bench/results/summary.md`, evaluation
   seeds 4000-4149), their limits, and how they were measured.
+- **How it works** (`/how-it-works`, outside the dashboard frame like the landing page; linked
+  from the landing hero and the dashboard header): an architecture diagram drawn as inline SVG
+  (`src/components/architecture-diagram.tsx`; a wide drawing from 1024 px, a stacked one below),
+  the notice and alarm tiers with the four kinds of evidence, the alarm and notice tables and the
+  pooled benign line copied from `bench/results/summary.md` (simulation, seeds 4000-4149), what is
+  proven, unproven and not covered, and links to the report and the fleet. The text and figures are
+  in `src/lib/how-it-works.ts`; `tests/how-it-works.test.tsx` renders the page and fails if a
+  figure no longer matches the report.
 
 The dashboard has three views:
 
