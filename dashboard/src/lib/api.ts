@@ -1,7 +1,10 @@
 import * as React from "react"
 
 export type Severity = "info" | "warning" | "critical"
-export type HomeStatus = Severity | "ok"
+/** How the fleet reads a twin or downgrade event. A notice is a new same-name network to confirm, not an attack. */
+export type IncidentKind = "alarm" | "warning" | "notice" | "info"
+/** Home status: "notice" (a same-name network to confirm) ranks below a real warning. */
+export type HomeStatus = Severity | "notice" | "ok"
 /** Explanation language code: en, hi, ta (templates) or a machine-translated one such as bn. */
 export type Lang = string
 export type Verdict = "wpa3_ready" | "needs_transition" | "legacy"
@@ -32,6 +35,9 @@ export interface Incident {
   time_to_detect_ms: number
   advertised_security: string
   client_id: string | null
+  kind: IncidentKind
+  /** A notice whose BSSID later raised an alarm in the same home. */
+  escalated: boolean
 }
 
 export interface Device {
@@ -75,7 +81,12 @@ export interface HomeRow {
   protected: boolean
   status: HomeStatus
   incident_count: number
+  /** Open alarms and warnings; notices are counted apart. */
   open_incidents: number
+  /** Open notices that have not escalated: same-name networks to confirm. */
+  open_notices: number
+  notice_count: number
+  notice_in_confirmed_campaign: boolean
   last_incident: string | null
   readiness_score: number | null
   security_mode: string | null
@@ -109,8 +120,13 @@ export interface FleetSummary {
   open_warning: number
   homes_with_open_incidents: number
   open_by_type: Record<string, number>
+  open_notices: number
+  homes_to_confirm: number
   campaigns_total: number
+  /** Active campaigns with at least one alarm or warning. */
   active_campaigns: number
+  /** Active campaigns made only of notices. */
+  active_unconfirmed_campaigns: number
   homes_with_report: number
   median_readiness: number | null
   homes_ready_for_wpa3_only: number
@@ -155,6 +171,8 @@ export interface CampaignHome {
   ssids: string[]
   bssid_cloned: boolean
   witnesses_heard: string[]
+  notice_events: number
+  notice_only: boolean
 }
 
 export interface Campaign {
@@ -173,6 +191,10 @@ export interface Campaign {
   max_score: number
   subject_bssids: string[]
   advertised_security: string[]
+  distinct_ssids: number
+  notice_events: number
+  /** False when every sighting is a notice: no alarm or warning yet. */
+  confirmed: boolean
   active: boolean
 }
 
@@ -189,6 +211,7 @@ export interface Explanation {
   home_id: string
   ts: string
   severity: Severity
+  kind: IncidentKind | null
   lang: Lang
   title: string
   what_happened: string
@@ -196,6 +219,8 @@ export interface Explanation {
   what_to_do: string
   urgency: string
   evidence: string[]
+  /** One plain-language note per newer evidence check in this event. */
+  check_notes: string[]
   steps: string[]
   fields_used: string[]
   requested_lang: string
@@ -304,20 +329,25 @@ export interface ApiState<T> {
   loading: boolean
 }
 
-/** Fetch a GET endpoint; refetches when `path` changes. Pass null to skip. */
+/** Fetch a GET endpoint; refetches when `path` changes. Pass null to skip.
+ * While a new path loads, the previous data stays visible (no flash of empty content). */
 export function useApi<T>(path: string | null): ApiState<T> {
-  const [state, setState] = React.useState<ApiState<T>>({ data: undefined, error: undefined, loading: !!path })
+  const [state, setState] = React.useState<{ path: string | null; data: T | undefined; error: Error | undefined }>({
+    path: null,
+    data: undefined,
+    error: undefined,
+  })
   React.useEffect(() => {
     if (!path) return
     const ctrl = new AbortController()
-    setState((s) => ({ ...s, loading: true, error: undefined }))
     getJSON<T>(path, ctrl.signal)
-      .then((data) => setState({ data, error: undefined, loading: false }))
+      .then((data) => setState({ path, data, error: undefined }))
       .catch((error: Error) => {
         if (ctrl.signal.aborted) return
-        setState({ data: undefined, error, loading: false })
+        setState({ path, data: undefined, error })
       })
     return () => ctrl.abort()
   }, [path])
-  return state
+  const current = state.path === path
+  return { data: state.data, error: current ? state.error : undefined, loading: !!path && !current }
 }

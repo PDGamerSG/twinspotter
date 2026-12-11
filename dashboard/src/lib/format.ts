@@ -1,4 +1,4 @@
-import type { HomeStatus, Severity, Verdict } from "@/lib/api"
+import type { HomeStatus, Incident, IncidentKind, Severity, Verdict } from "@/lib/api"
 
 const pad = (n: number) => String(n).padStart(2, "0")
 
@@ -37,14 +37,32 @@ export function fmtDuration(minutes: number): string {
 export const pct = (x: number) => `${Math.round(x * 100)}%`
 
 export const severityVariant = (s: Severity | HomeStatus) =>
-  (({ critical: "critical", warning: "warning", info: "info", ok: "ok" }) as const)[s]
+  (({ critical: "critical", warning: "warning", notice: "notice", info: "info", ok: "ok" }) as const)[s]
 
 export const STATUS_LABEL: Record<HomeStatus, string> = {
   critical: "Critical",
   warning: "Warning",
+  notice: "To confirm",
   info: "Info",
   ok: "OK",
 }
+
+/** Sort order for home status: a notice ranks below a real warning. */
+export const STATUS_ORDER: Record<HomeStatus, number> = { critical: 0, warning: 1, notice: 2, info: 3, ok: 4 }
+
+export const KIND_LABEL: Record<IncidentKind, string> = {
+  alarm: "Alarm",
+  warning: "Warning",
+  notice: "To confirm",
+  info: "Info",
+}
+
+export const kindVariant = (k: IncidentKind) =>
+  (({ alarm: "critical", warning: "warning", notice: "notice", info: "info" }) as const)[k]
+
+/** "Evil twin" would overstate a notice: it is a same-name network that nobody has confirmed yet. */
+export const incidentLabel = (i: Pick<Incident, "type" | "kind">) =>
+  i.kind === "notice" ? "Same-name network" : TYPE_LABEL[i.type]
 
 export const TYPE_LABEL: Record<string, string> = {
   twin_detected: "Evil twin",
@@ -71,6 +89,11 @@ export const CHECK_LABEL: Record<string, string> = {
   ssid_impersonation: "SSID impersonation",
   rsn_downgrade: "RSN downgrade",
   client_downgrade: "Client downgrade",
+  new_same_ssid_bssid: "New BSSID with the home SSID",
+  spoofed_deauth: "Spoofed deauthentication",
+  client_capture: "Home client captured",
+  element_copy: "Beacon elements copied",
+  stronger_than_neighbours: "Stronger than neighbours",
 }
 
 export const CAP_LABEL: Record<string, string> = {
@@ -88,4 +111,5 @@ export const ACTION_LABEL: Record<string, string> = {
   move_to_iot_network: "Move to IoT network",
   require_pmf: "Require PMF",
   set_wpa3_only: "Set WPA3-only",
+  enable_transition_disable: "Turn on Transition Disable",
 }
