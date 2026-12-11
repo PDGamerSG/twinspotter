@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   debouncedSearch,
+  describeSearchError,
   filterPages,
   groupResults,
   isAppPath,
@@ -163,5 +164,36 @@ describe("query and pages", () => {
     expect(isAppPath("//evil.example")).toBe(false)
     expect(isAppPath("https://evil.example")).toBe(false)
     expect(isAppPath("/\\evil.example")).toBe(false)
+  })
+})
+
+describe("describeSearchError", () => {
+  const apiError = (status: number, message: string, retryAfter: number | null = null) =>
+    Object.assign(new Error(message), { status, retryAfter })
+
+  it("treats a 429 as a pause and waits for Retry-After", () => {
+    const e = describeSearchError(apiError(429, "at most 240 searches per minute per client; retry in 7 s", 12))
+    expect(e.limited).toBe(true)
+    expect(e.retryAfter).toBe(12)
+    expect(e.message).toBe("Too many searches from this connection. Searching again in 12 s.")
+    expect(e.status).toBe("Search paused for 12 s.")
+    expect(e.message).not.toMatch(/unavailable/)
+  })
+
+  it("reads the wait from the message when the header is not readable", () => {
+    expect(describeSearchError(apiError(429, "at most 240 searches per minute per client; retry in 7 s")).retryAfter).toBe(7)
+    expect(describeSearchError(apiError(429, "Too Many Requests")).retryAfter).toBe(10)
+    expect(describeSearchError(apiError(429, "retry in 9999 s")).retryAfter).toBe(120)
+  })
+
+  it("reports other failures as unavailable, without retrying", () => {
+    const e = describeSearchError(apiError(500, "500 Internal Server Error"))
+    expect(e).toEqual({
+      limited: false,
+      retryAfter: null,
+      message: "Search is unavailable: 500 Internal Server Error",
+      status: "Search is unavailable.",
+    })
+    expect(describeSearchError(new TypeError("Failed to fetch")).message).toBe("Search is unavailable: Failed to fetch")
   })
 })

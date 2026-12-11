@@ -378,9 +378,12 @@ export function apiHeaders(extra?: Record<string, string>): Record<string, strin
 /** An HTTP error answer from the Fleet API (as opposed to the API being unreachable). */
 export class ApiError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** Seconds from the Retry-After header of a 429 or 503, when the browser lets the page read it. */
+  retryAfter: number | null
+  constructor(status: number, message: string, retryAfter: number | null = null) {
     super(message)
     this.status = status
+    this.retryAfter = retryAfter
   }
 }
 
@@ -394,7 +397,8 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T>
     } catch {
       /* keep status text */
     }
-    throw new ApiError(r.status, detail)
+    const wait = Number(r.headers.get("Retry-After"))
+    throw new ApiError(r.status, detail, Number.isFinite(wait) && wait > 0 ? wait : null)
   }
   return (await r.json()) as T
 }

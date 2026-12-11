@@ -149,3 +149,35 @@ export function debouncedSearch<T>(
 
   return { run, cancel }
 }
+
+export interface SearchError {
+  /** The API's limit for this connection was reached (429); the menu waits and searches again by itself. */
+  limited: boolean
+  /** Seconds until the menu searches again (limited only). */
+  retryAfter: number | null
+  /** Shown where results would be. */
+  message: string
+  /** Shown in the status line under the list. */
+  status: string
+}
+
+const RETRY_IN = /retry in (\d+) s/
+
+/** How the command menu reports a failed search. A 429 is a pause, not a failure: the wait comes from Retry-After,
+ * else from the API's "retry in N s" message (a cross-origin page cannot read Retry-After), else 10 s. */
+export function describeSearchError(e: unknown): SearchError {
+  const err = e as { status?: unknown; retryAfter?: unknown; message?: unknown } | null
+  const message = typeof err?.message === "string" ? err.message : String(e)
+  if (err?.status === 429) {
+    const header = typeof err.retryAfter === "number" && err.retryAfter > 0 ? err.retryAfter : null
+    const fromText = Number(RETRY_IN.exec(message)?.[1])
+    const wait = Math.min(120, Math.ceil(header ?? (fromText > 0 ? fromText : 10)))
+    return {
+      limited: true,
+      retryAfter: wait,
+      message: `Too many searches from this connection. Searching again in ${wait} s.`,
+      status: `Search paused for ${wait} s.`,
+    }
+  }
+  return { limited: false, retryAfter: null, message: `Search is unavailable: ${message}`, status: "Search is unavailable." }
+}
