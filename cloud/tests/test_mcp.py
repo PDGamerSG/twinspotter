@@ -43,11 +43,24 @@ async def client(mcp_store):
 
 
 @pytest.mark.anyio
-async def test_lists_the_six_tools_with_descriptions(client):
+async def test_lists_every_tool_with_descriptions(client):
     tools = (await client.list_tools()).tools
     assert {t.name for t in tools} == TOOLS
     for t in tools:
         assert t.description and len(t.description) > 20
+
+
+def test_docs_state_the_tool_count():
+    """The tool count is written out in the root README and the module docstring; keep them in step."""
+    import pathlib
+
+    from twinspotter_cloud import mcp_server
+
+    words = {9: "nine", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen"}
+    word = words[len(TOOLS)]
+    readme = (pathlib.Path(__file__).resolve().parents[2] / "README.md").read_text(encoding="utf-8")
+    assert f"{word} read-only MCP tools" in readme
+    assert f"as {word} read-only tools" in mcp_server.__doc__
 
 
 @pytest.mark.anyio

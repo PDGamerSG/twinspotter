@@ -549,6 +549,7 @@ Client configuration (any MCP host that launches stdio servers):
 | `fleet_migration_whatif` | `limit` | The fleet what-if of `GET /v1/fleet/whatif` |
 | `home_usp_plan` | `home_id`, `target` (`plan` or a what-if target) | The dry-run USP operations of `GET /v1/homes/{id}/plan/usp` |
 | `fleet_health` | `home_id` (optional), `limit` | Witness health and coverage posture of `GET /v1/fleet/health`, or one home's health (without the series) |
+| `household_answers` | `home_id` (optional) | Household confirmation state of notices put to a household, the counts and the operator queue (see "Household confirmation"); never the links |
 
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
 The tools read triage state and allowlists but cannot write them: there is no triage tool,
