@@ -7,7 +7,9 @@
 * Per check the strongest item counts; checks combine as independent
   indications: score = 1 - prod(1 - w).
 * Twin checks and downgrade checks are scored separately and give
-  `twin_detected` and `downgrade_attempt` events.
+  `twin_detected` and `downgrade_attempt` events. A twin that uses one of the home's
+  BSSIDs is decided with `theta`; a twin with a BSSID of its own with `theta_foreign`
+  (its evidence is shared with innocent same-SSID neighbours, so it needs its own bar).
 * One event per type per incident. An incident ends after `incident_quiet_s`
   without evidence.
 
@@ -149,7 +151,8 @@ class Consensus:
             twin = [e for e in items if e.check in TWIN_CHECKS]
             dg = [e for e in items if e.check in DOWNGRADE_CHECKS]
             ts, ds = _score(twin), _score(dg)
-            if ts >= P.theta and "twin_detected" not in inc.emitted:
+            thr = P.theta if subject in self.state.bssids else P.theta_foreign
+            if ts >= thr and "twin_detected" not in inc.emitted:
                 inc.emitted.add("twin_detected")
                 out.append(self._event("twin_detected", now, inc, twin, items, ts))
             if ds >= P.theta_downgrade and "downgrade_attempt" not in inc.emitted:

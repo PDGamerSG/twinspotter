@@ -36,7 +36,7 @@ python -m twinspotter_sim --scenario A4 --seed 7 --out /tmp/ts-a4
 ```
 
 Scenarios: benign `B0` quiet home, `B1` dense neighbours with a same-SSID neighbour, `B2` gateway reboot, `B3` channel
-switch, `B4` mesh node moved, `B5` client roaming; attacks `A1` naive twin, `A2` cloned BSSID on other hardware, `A3`
+switch, `B4` mesh node moved, `B5` client roaming, `B6` a neighbour switching on a same-SSID router after learning; attacks `A1` naive twin, `A2` cloned BSSID on other hardware, `A3`
 cloned BSSID and elements, `A4` careful attacker (A3 plus faked clock, tracked sequence numbers, power matched at one
 node), `A5` WPA2-only downgrade twin, `A6` client downgrade in transition mode. Add `--construction light` for lighter
 walls.

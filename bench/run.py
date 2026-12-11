@@ -52,6 +52,13 @@ FA_TARGET_PER_DAY = 1.0
 FA_TARGET_SENSITIVE = 5.0
 
 
+def _load_earlier(out_dir: str):
+    p = os.path.join(out_dir, "earlier_design_results.json")
+    if not os.path.exists(p):
+        p = os.path.join(RESULTS, "earlier_design_results.json")
+    return json.load(open(p)) if os.path.exists(p) else None
+
+
 def log(msg: str) -> None:
     print(f"[{datetime.now().strftime('%H:%M:%S')}] {msg}", flush=True)
 
@@ -106,32 +113,44 @@ def exposure_days(runs: list) -> float:
     return sum(max(0.0, r["truth"]["duration_s"] - LEARNING_S) for r in runs) / 86400.0
 
 
-def grid_decisions(run: dict, dep: str, thr: float, thr_dg: float, imp: float) -> list:
-    g = run["deployments"][dep]["grid"]
-    tw = [d for d in g[f"{thr:.2f}|{imp:.0f}"] if d[0] == "twin_detected"]
-    dg = [d for d in g[f"{thr_dg:.2f}|{imp:.0f}"] if d[0] == "downgrade_attempt"]
-    return tw + dg
-
-
 def evaluate_grid(dev: list, fa_target: float = FA_TARGET_PER_DAY) -> list[dict]:
+    """Every (theta, theta_foreign, theta_downgrade, imp_rssi_min) on development runs.
+
+    Twin events on home BSSIDs depend only on theta, twin events on other BSSIDs only on theta_foreign,
+    downgrade events only on theta_downgrade (all given the gate), so outcomes are precomputed per class."""
     att = [r for r in dev if r["truth"]["kind"] == "attack"]
     ben = [r for r in dev if r["truth"]["kind"] == "benign"]
     days = exposure_days(ben)
+    classes = ("C", "F", "D")
+    # hits[(dep, gate, cls, thr)] -> list of bools over attack runs; fa[(dep, gate, cls, thr)] -> count
+    hits, fa = {}, {}
+    for dep in DEPLOYMENTS:
+        for gate in IMP_GATES:
+            for thr in THRESHOLDS:
+                key = f"{thr:.2f}|{gate:.0f}"
+                for cls in classes:
+                    hits[(dep, gate, cls, thr)] = [
+                        attack_outcome(r, [d[:3] for d in r["deployments"][dep]["grid"][key] if d[3] == cls])[0] for r in att]
+                    fa[(dep, gate, cls, thr)] = sum(
+                        sum(1 for d in r["deployments"][dep]["grid"][key] if d[3] == cls) for r in ben)
+    sc_idx = {sc: [i for i, r in enumerate(att) if r["scenario"] == sc] for sc in ATTACKS}
     rows = []
-    for imp in IMP_GATES:
+    for gate in IMP_GATES:
         for thr in THRESHOLDS:
-            for thr_dg in THRESHOLDS:
-                det = {}
-                for sc in ATTACKS:
-                    rs = [r for r in att if r["scenario"] == sc]
+            for thr_f in THRESHOLDS:
+                for thr_dg in THRESHOLDS:
+                    det, fa_day, fa_n = {}, {}, {}
                     for dep in DEPLOYMENTS:
-                        det[f"{sc}|{dep}"] = sum(attack_outcome(r, grid_decisions(r, dep, thr, thr_dg, imp))[0]
-                                                 for r in rs) / max(1, len(rs))
-                fa = {dep: sum(len(grid_decisions(r, dep, thr, thr_dg, imp)) for r in ben) for dep in DEPLOYMENTS}
-                fa_day = {dep: fa[dep] / days for dep in DEPLOYMENTS}
-                rows.append({"theta": thr, "theta_downgrade": thr_dg, "imp_rssi_min": imp,
-                             "mean_detection": sum(det.values()) / len(det), "detection": det,
-                             "false_alarms": fa, "fa_per_day": fa_day, "feasible": max(fa_day.values()) <= fa_target})
+                        hc, hf, hd = hits[(dep, gate, "C", thr)], hits[(dep, gate, "F", thr_f)], hits[(dep, gate, "D", thr_dg)]
+                        for sc in ATTACKS:
+                            idx = sc_idx[sc]
+                            det[f"{sc}|{dep}"] = sum(1 for i in idx if hc[i] or hf[i] or hd[i]) / max(1, len(idx))
+                        fa_n[dep] = fa[(dep, gate, "C", thr)] + fa[(dep, gate, "F", thr_f)] + fa[(dep, gate, "D", thr_dg)]
+                        fa_day[dep] = fa_n[dep] / days
+                    rows.append({"theta": thr, "theta_foreign": thr_f, "theta_downgrade": thr_dg, "imp_rssi_min": gate,
+                                 "mean_detection": sum(det.values()) / len(det), "detection": det,
+                                 "false_alarms": fa_n, "fa_per_day": fa_day,
+                                 "feasible": max(fa_day.values()) <= fa_target})
     return rows
 
 
@@ -142,13 +161,15 @@ def _centre(values: list) -> float:
 
 def choose(rows: list) -> dict:
     """Highest development detection among feasible points. When several points tie, take the centre of
-    the tied plateau in each dimension (theta, then theta_downgrade, then the signal gate), which keeps
+    the tied plateau in each dimension (theta, theta_foreign, theta_downgrade, then the signal gate), which keeps
     the most margin on both sides of the choice."""
     feas = [r for r in rows if r["feasible"]] or rows
     best = max(round(r["mean_detection"], 6) for r in feas)
     tied = [r for r in feas if round(r["mean_detection"], 6) == best]
     th = _centre([r["theta"] for r in tied])
     tied = [r for r in tied if r["theta"] == th]
+    tf = _centre([r["theta_foreign"] for r in tied])
+    tied = [r for r in tied if r["theta_foreign"] == tf]
     td = _centre([r["theta_downgrade"] for r in tied])
     tied = [r for r in tied if r["theta_downgrade"] == td]
     imp = _centre([r["imp_rssi_min"] for r in tied])
@@ -315,7 +336,7 @@ def main(argv=None) -> int:
     if a.quick:
         dev_seeds, eval_seeds, light_seeds = list(range(0, 6)), list(range(1000, 1010)), list(range(1000, 1006))
     else:
-        dev_seeds, eval_seeds, light_seeds = list(range(0, 40)), list(range(2000, 2150)), list(range(2000, 2060))
+        dev_seeds, eval_seeds, light_seeds = list(range(0, 40)), list(range(3000, 3150)), list(range(3000, 3060))
     assert not set(dev_seeds) & set(eval_seeds)
     scenarios = BENIGN + ATTACKS
     grid = (THRESHOLDS, IMP_GATES)
@@ -334,7 +355,7 @@ def main(argv=None) -> int:
               "objective": (f"maximise mean development detection over attack scenarios A1-A6 and the three deployments, "
                             f"subject to at most {FA_TARGET_PER_DAY:g} false alarm per simulated day per deployment on the "
                             f"development benign runs; among tied points, the centre of the tied plateau in each dimension"),
-              "grid": {"theta": THRESHOLDS, "theta_downgrade": THRESHOLDS, "imp_rssi_min": IMP_GATES},
+              "grid": {"theta": THRESHOLDS, "theta_foreign": THRESHOLDS, "theta_downgrade": THRESHOLDS, "imp_rssi_min": IMP_GATES},
               "tuned": tuned, "dev_result": {k: best[k] for k in ("mean_detection", "detection", "false_alarms", "fa_per_day")},
               "params": P.to_dict()}
     sens = choose([dict(r, feasible=max(r["fa_per_day"].values()) <= FA_TARGET_SENSITIVE) for r in rows])
@@ -434,10 +455,13 @@ def main(argv=None) -> int:
                   "light_sensitivity": [light_seeds[0], light_seeds[-1]], "demo": [5000, 5019]},
         "frozen": frozen,
         "tuning_top": sorted([r for r in rows if r["feasible"]], key=lambda r: -r["mean_detection"])[:10],
-        "dev_grid": [{"theta": r["theta"], "theta_downgrade": r["theta_downgrade"], "imp_rssi_min": r["imp_rssi_min"],
-                      "mean_detection": r["mean_detection"], "fa_per_day_max": max(r["fa_per_day"].values()),
+        "tuning_points": len(rows),
+        # the slice of the development grid through the frozen theta and theta_downgrade
+        "dev_grid": [{"theta": r["theta"], "theta_foreign": r["theta_foreign"], "theta_downgrade": r["theta_downgrade"],
+                      "imp_rssi_min": r["imp_rssi_min"], "mean_detection": r["mean_detection"],
+                      "fa_per_day_max": max(r["fa_per_day"].values()),
                       "detection_by_scenario": {sc: sum(r["detection"][f"{sc}|{d}"] for d in DEPLOYMENTS) / 3 for sc in ATTACKS}}
-                     for r in rows],
+                     for r in rows if r["theta"] == best["theta"] and r["theta_downgrade"] == best["theta_downgrade"]],
         "sensitive_eval": sensitive_eval,
         "check_firing": firing,
         "eval": main_eval,
@@ -448,10 +472,12 @@ def main(argv=None) -> int:
         "resources": {"fresh_process": resources, "aggregate": agg, "event_bytes": bytes_day},
         "demo": {"homes": demo_info, "events": len(demo_events), "contract_problems": bad},
         "attack_truth": [{"scenario": r["scenario"], "seed": r["seed"], "inside": r["truth"]["attack"]["inside_home"],
+                          "cloned": r["truth"]["attack"]["cloned"],
                           "power": r["truth"]["attack"]["tx_power_dbm"],
                           "heard": {w: r["truth"]["witness_stats"].get(w, {}).get("twin_frames", 0) for w in ("gw", "node-1", "node-2")}}
                          for r in ev_runs if r["truth"]["kind"] == "attack"],
         "runtime_s": time.time() - t_start,
+        "earlier_design": _load_earlier(a.out),
     }
     with open(os.path.join(a.out, "results.json"), "w") as f:
         json.dump(results, f, indent=1, default=float)

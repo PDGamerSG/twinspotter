@@ -20,6 +20,7 @@ SC_NAME = {
     "B3": "Channel switch",
     "B4": "Mesh node moved to another room",
     "B5": "Client roaming between gateway and nodes",
+    "B6": "Neighbour switches on a router with the same SSID after learning",
 }
 
 
@@ -78,6 +79,10 @@ def write_summary(R: dict, path: str) -> None:
     w(f"Generated {R['generated_at']} by `python -m bench.run` in {R['runtime_s'] / 60:.1f} min. "
       f"Machine: {R['machine']['platform']}, Python {R['machine']['python']}, {R['machine']['cpus']} CPUs.")
     w("")
+    w("## What these results show (simulation)")
+    w("")
+    w(_what_it_shows(R))
+    w("")
     w("## 1. Evaluation protocol")
     w("")
     w(f"- Development seeds **{fz['dev_seeds'][0]}-{fz['dev_seeds'][1]}** (per scenario) were the only seeds used to "
@@ -86,18 +91,25 @@ def write_summary(R: dict, path: str) -> None:
       "(`bench/results/frozen_params.json`) before any evaluation seed was simulated in this run.")
     w(f"- Evaluation seeds **{n_eval[0]}-{n_eval[1]}** (per scenario, {n_eval[1] - n_eval[0] + 1} runs each) were "
       "never used for tuning. All tables below use evaluation seeds only, unless marked otherwise.")
-    w("- Seeds 1000-1009 were used only for a `--quick` pipeline check while the benchmark code was being written; "
-      "they are not part of the development or evaluation sets.")
-    w("- Run history: the full benchmark was run three times on the same seeds with the same procedure, and each "
-      "run froze the same thresholds. The first run showed A1 at 0%. Later runs changed reporting only, not any "
-      "threshold, weight or check: they added the sensitive operating point (section 2, chosen on development seeds "
-      "only), per-check firing rates and the development trade-off table, and fixed the contract field "
-      "`time_to_detect_ms` (it now counts from the sustained run of suspicious frames in the evidence that made the "
-      "decision, instead of from an isolated earlier outlier or from sub-threshold evidence that opened the "
-      "incident). Detection and false-alarm decisions were checked to be identical across the runs.")
+    w("- Design history (2026-12-11): the earlier design caught twins that clone a home BSSID but missed every "
+      "twin with its own BSSID (A1 0%, A5 55-58%), because evidence about an unknown BSSID could not reach the "
+      "threshold without false alarms from same-SSID neighbours. The current design adds two evidence items for a "
+      "same-SSID BSSID that first appears after learning: `element_copy` (its static beacon elements are a near-copy "
+      "of the home access point's) and `stronger_than_neighbours` (its signal exceeds every neighbouring network the "
+      "witness heard while learning). Benign scenario B6 (a neighbour switching on a same-SSID router after "
+      "learning, half of them the same router model as the home) was added. A first tuning with one shared "
+      "threshold froze `theta` at 0.95, because the new evidence also fires on B6 neighbours and the only way to keep "
+      "zero false alarms was to raise the bar for every twin, including cloned-BSSID twins (development detection fell "
+      "from 71.4% to 69.6%). That run was stopped before any evaluation result was computed, and twins with a BSSID "
+      "of their own got their own threshold `theta_foreign`. Nothing else in the engine changed; "
+      "development tuning was rerun on seeds 0-39 and the thresholds frozen before the fresh evaluation seeds "
+      f"{n_eval[0]}-{n_eval[1]} were simulated, once. The earlier design's numbers are kept in section 10.")
+    w("- Earlier runs of the earlier design used evaluation seeds 2000-2149, and seeds 1000-1009 served once as a "
+      "pipeline check; neither set is used below.")
     w(f"- Tuning objective: {fz['objective']}.")
     t = fz["tuned"]
-    w(f"- Frozen values: decision threshold `theta` = {t['theta']}, downgrade threshold `theta_downgrade` = "
+    w(f"- Frozen values: decision threshold `theta` = {t['theta']} (twins on a home BSSID), `theta_foreign` = "
+      f"{t.get('theta_foreign', t['theta'])} (twins with a BSSID of their own), downgrade threshold `theta_downgrade` = "
       f"{t['theta_downgrade']}, signal gate for unknown BSSIDs `imp_rssi_min` = {t['imp_rssi_min']:.0f} dBm. "
       f"Development result at these values: mean detection {pct(fz['dev_result']['mean_detection'])}, "
       f"false alarms per day {', '.join(f'{d} {v:.2f}' for d, v in fz['dev_result']['fa_per_day'].items())}.")
@@ -157,6 +169,7 @@ def write_summary(R: dict, path: str) -> None:
         w("### Second operating point: more sensitive (simulation, evaluation seeds)")
         w("")
         w(f"Chosen on development seeds by the rule: {sp['rule']}. Values: `theta` = {st['theta']}, "
+          f"`theta_foreign` = {st.get('theta_foreign', st['theta'])}, "
           f"`theta_downgrade` = {st['theta_downgrade']}, `imp_rssi_min` = {st['imp_rssi_min']:.0f} dBm. "
           "Same evaluation runs, consensus replayed. The main operating point above remains the default.")
         w("")
@@ -178,7 +191,7 @@ def write_summary(R: dict, path: str) -> None:
     fr = R.get("check_firing")
     if fr:
         checks = ["self_bssid", "seq_interleave", "skew_bimodal", "ie_mismatch", "rssi_geometry", "ssid_impersonation",
-                  "rsn_downgrade", "client_downgrade"]
+                  "element_copy", "stronger_than_neighbours", "rsn_downgrade", "client_downgrade"]
         w("### Which checks produce evidence (simulation, evaluation seeds)")
         w("")
         w("Share of runs in which each check produced any evidence at least once (before the decision threshold). "
@@ -197,23 +210,26 @@ def write_summary(R: dict, path: str) -> None:
     if dg:
         w("### Development trade-off for unknown-BSSID twins (simulation, development seeds)")
         w("")
-        w("A twin with its own BSSID (A1, and A5 when it does not clone) can only raise the unknown-BSSID checks "
-          f"(`ssid_impersonation` weight {fz['params']['w_imp']}, `ie_mismatch` {fz['params']['w_ie_foreign']}, "
-          f"`rsn_downgrade` {fz['params']['w_rsn']}). Together they reach at most "
-          f"{1 - (1 - fz['params']['w_imp']) * (1 - fz['params']['w_ie_foreign']):.2f} for a twin event and "
-          f"{fz['params']['w_rsn']:.2f} for a downgrade event, so the thresholds decide whether such twins can be "
-          "caught at all. The same evidence comes from a neighbour that uses the same SSID. Best development point per "
-          "signal gate when the thresholds are low enough to allow it (theta and theta_downgrade at most 0.70):")
+        Pp = fz["params"]
+        w("A twin with its own BSSID (A1, and A5 when it does not clone) can only raise the unknown-BSSID checks: "
+          f"`ssid_impersonation` ({Pp['w_imp']}), `ie_mismatch` ({Pp['w_ie_foreign']}), `element_copy` (up to "
+          f"{Pp['w_copy']}), `stronger_than_neighbours` ({Pp['w_prox']}) and, for the downgrade event, `rsn_downgrade` "
+          f"({Pp['w_rsn']}). A neighbour who switches on a same-SSID router raises the same items when it is close "
+          "or the same router model. The table is a slice of the development grid at the frozen `theta` and "
+          "`theta_downgrade`: for each signal gate, the most sensitive `theta_foreign` that keeps development false "
+          "alarms at or below 1, 5 and any number per day.")
         w("")
-        w("| `imp_rssi_min` | theta | theta_downgrade | A1 dev detection | A5 dev detection | mean dev detection | max false alarms per day (dev) |")
+        w("| `imp_rssi_min` | FA budget per day (dev) | theta_foreign | A1 dev detection | A5 dev detection | mean dev detection | false alarms per day (dev) |")
         w("|---|---|---|---|---|---|---|")
         for gate in sorted({r["imp_rssi_min"] for r in dg}):
-            rs = [r for r in dg if r["imp_rssi_min"] == gate and r["theta"] <= 0.70 and r["theta_downgrade"] <= 0.70]
-            if not rs:
-                continue
-            b = max(rs, key=lambda r: (r["detection_by_scenario"]["A1"], -r["fa_per_day_max"]))
-            w(f"| {gate:.0f} dBm | {b['theta']} | {b['theta_downgrade']} | {pct(b['detection_by_scenario']['A1'])} | "
-              f"{pct(b['detection_by_scenario']['A5'])} | {pct(b['mean_detection'])} | {b['fa_per_day_max']:.2f} |")
+            for budget in (1.0, 5.0, float("inf")):
+                rs = [r for r in dg if r["imp_rssi_min"] == gate and r["fa_per_day_max"] <= budget]
+                if not rs:
+                    continue
+                b_ = max(rs, key=lambda r: (r["detection_by_scenario"]["A1"], r["mean_detection"], r["theta_foreign"]))
+                w(f"| {gate:.0f} dBm | {'any' if budget == float('inf') else f'{budget:g}'} | {b_['theta_foreign']} | "
+                  f"{pct(b_['detection_by_scenario']['A1'])} | {pct(b_['detection_by_scenario']['A5'])} | "
+                  f"{pct(b_['mean_detection'])} | {b_['fa_per_day_max']:.2f} |")
         w("")
 
     w("### Plain reading of the core claim (simulation)")
@@ -398,9 +414,126 @@ def write_summary(R: dict, path: str) -> None:
             w(f"- {b}: {len(homes)} homes with incidents; most common `attacker_fp` {fp} on {n} twin events.")
     w("")
 
+    _earlier_section(R, w)
     w(SIM_NOTES)
     with open(path, "w") as f:
         f.write("\n".join(L) + "\n")
+
+
+def _geo_fa(R: dict) -> str:
+    ex = [(sc, d, e["seed"]) for sc in BENIGN for d in DEPS
+          for e in R["eval"]["false_alarms"].get(f"{sc}|{d}", {}).get("examples", []) if e["checks"] == ["rssi_geometry"]]
+    if not ex:
+        return "no false alarm"
+    return f"{len(ex)} false alarm{'s' if len(ex) > 1 else ''}: " + ", ".join(f"{sc} seed {k}, {DEP_NAME[d]}" for sc, d, k in ex)
+
+
+def _what_it_shows(R: dict) -> str:
+    det = R["eval"]["detection"]
+    fa = R["eval"]["false_alarms"]
+    fr = R.get("check_firing", {})
+    t = R["frozen"]["tuned"]
+    P = R["frozen"]["params"]
+    a4 = [det[f"A4|{d}"] for d in DEPS]
+    out = []
+    out.append(f"1. **Mesh nodes add coverage.** Against the careful attacker (A4), detection is {pct(a4[0]['rate'])} with "
+               f"the gateway alone, {pct(a4[1]['rate'])} with one node and {pct(a4[2]['rate'])} with two "
+               f"(n={a4[0]['runs']} each). The gateway misses a twin it cannot hear; a node that hears both the twin and "
+               "the real gateway catches it, mostly through the sequence-number check. "
+               + ("A second node adds no difference the 95% intervals can resolve."
+                  if _overlap(a4[1], a4[2]) else
+                  f"A second node adds {100 * (a4[2]['rate'] - a4[1]['rate']):+.1f} points (intervals do not overlap)."))
+    ben = [fr[f"{sc}|gw+2"] for sc in BENIGN if f"{sc}|gw+2" in fr]
+    ben_share = sum(x.get("rssi_geometry", 0) for x in ben) / max(1, sum(x["runs"] for x in ben))
+    so = R["ablations"].get("signal_only", {}).get("detection", {})
+    geo_gain = bool(so) and not _overlap(so["A4|gw"], so["A4|gw+2"])
+    head = ("2. **Signal geometry: a weak result that costs false alarms.** " if geo_gain else
+            "2. **Signal geometry did not work.** ")
+    out.append(head + ("Comparing signal levels from two or more places separates attacks from benign homes only "
+               "poorly" if geo_gain else "Comparing signal levels from two or more places did not separate attacks "
+               "from benign homes") + f": the geometry checks also raised evidence in {pct(ben_share)} of benign runs "
+               "with two nodes (people moving, fading). "
+               + (f"They are weighted ({P['w_rssi']}, {P['w_vec']}) below the decision threshold ({t['theta']}) and "
+                  "never decide alone. " if max(P['w_rssi'], P['w_vec']) < t['theta'] else
+                  f"At the frozen threshold ({t['theta']}) the cross-witness form (weight {P['w_vec']}) can decide alone, "
+                  f"and the only false alarms at the main operating point came from it "
+                  f"({_geo_fa(R)}). ")
+               + (lambda so: f"With the sequence and clock checks removed (signal_only ablation), A4 is "
+                  f"{pct(so['A4|gw']['rate'])} / {pct(so['A4|gw+1']['rate'])} / {pct(so['A4|gw+2']['rate'])} "
+                  "(gateway alone / + 1 node / + 2 nodes)." if so else "")(R["ablations"].get("signal_only", {}).get("detection"))
+               + (" That two-node gain exists only because the frozen threshold lets one cross-witness indication "
+                  "decide; the earlier design (threshold 0.75) showed no geometry gain, and this threshold came from "
+                  "a tie-break on development data. Treat the geometry claim as unproven." if geo_gain else ""))
+    own = []
+    for sc in ("A1", "A5"):
+        own.append(f"{sc} {pct(det[f'{sc}|gw']['rate'])} / {pct(det[f'{sc}|gw+1']['rate'])} / {pct(det[f'{sc}|gw+2']['rate'])}")
+    b6 = [fa.get(f"B6|{d}") for d in DEPS]
+    b6s = (" / ".join(f"{x['alarms']}" for x in b6) + f" in {b6[0]['days']:.2f} simulated days each") if all(b6) else "n/a"
+    total_fa = {d: sum(fa[f"{sc}|{d}"]["alarms"] for sc in BENIGN if f"{sc}|{d}" in fa) for d in DEPS}
+    days = sum(fa[f"{sc}|gw"]["days"] for sc in BENIGN if f"{sc}|gw" in fa)
+    out.append(f"3. **Still missed.** Twins with their own BSSID: {'; '.join(own)} (gateway alone / + 1 node / + 2 "
+               f"nodes). False alarms from a neighbour who switches on a same-SSID router (B6): {b6s}. All benign scenarios: "
+               + " / ".join(str(total_fa[d]) for d in DEPS) + f" alarms in {days:.2f} simulated days. A twin outside the "
+               "home that does not copy the home's elements looks like a neighbour and is not caught; a same-model "
+               "neighbour close to the home looks like a twin. Twins the gateway alone cannot hear are missed without "
+               "nodes; a twin on another channel is never seen (not simulated).")
+    se = R.get("sensitive_eval")
+    if se:
+        sfa = se["false_alarms"]
+        st = {d: sum(sfa[f"{sc}|{d}"]["alarms"] for sc in BENIGN if f"{sc}|{d}" in sfa) for d in DEPS}
+        out.append("4. **The own-BSSID evidence only pays off with false alarms.** At the zero-false-alarm point, "
+                   f"development tuning set `theta_foreign` to {t.get('theta_foreign')}, which the new evidence cannot "
+                   "reach, so it changes nothing there. At the more sensitive point (at most 5 false alarms per day on "
+                   "development seeds) A1 is " + " / ".join(pct(se["detection"][f"A1|{d}"]["rate"]) for d in DEPS)
+                   + " and A5 " + " / ".join(pct(se["detection"][f"A5|{d}"]["rate"]) for d in DEPS)
+                   + f", with {' / '.join(str(st[d]) for d in DEPS)} false alarms in {days:.2f} simulated days, of which B6 "
+                   + " / ".join(str(sfa[f'B6|{d}']['alarms']) for d in DEPS) + ".")
+    return "\n".join(out)
+
+
+def _earlier_section(R: dict, w) -> None:
+    E = R.get("earlier_design")
+    if not E:
+        return
+    det = R["eval"]["detection"]
+    w("## 10. Earlier design (kept for comparison, simulation)")
+    w("")
+    w(f"{E['note']} Frozen then: theta {E['frozen']['tuned']['theta']}, downgrade "
+      f"{E['frozen']['tuned']['theta_downgrade']}, gate {E['frozen']['tuned']['imp_rssi_min']:.0f} dBm. Changed on "
+      "2026-12-11: own-BSSID evidence (`element_copy`, `stronger_than_neighbours`) and benign scenario B6 added, "
+      "thresholds re-tuned on development seeds, fresh evaluation seeds. The two designs were evaluated on "
+      "different seeds, so differences within the intervals are noise.")
+    w("")
+    w("| Scenario | Deployment | earlier design (seeds " + f"{E['seeds']['eval'][0]}-{E['seeds']['eval'][1]})"
+      + " | current design (seeds " + f"{R['seeds']['eval'][0]}-{R['seeds']['eval'][1]}) |")
+    w("|---|---|---|---|")
+    for sc in ATTACKS:
+        for d in DEPS:
+            k = f"{sc}|{d}"
+            if k in E["detection"] and k in det:
+                w(f"| {sc} | {DEP_NAME[d]} | {rate_cell(E['detection'][k])} | {rate_cell(det[k])} |")
+    w("")
+    tE, tC = E["frozen"]["tuned"], R["frozen"]["tuned"]
+    w(f"Shared-threshold change for twins on a home BSSID (A2, A3, A4, A6, cloned A5): `theta` {tE['theta']} in the "
+      f"earlier design, {tC['theta']} now (the centre of the tied development plateau moved once own-BSSID twins got "
+      f"their own threshold). Nothing else that decides these scenarios changed; their differences above are within "
+      "the 95% intervals.")
+    sp = R.get("a5_split")
+    if sp:
+        w("A5 split by whether the attacker clones the gateway's BSSID (from the simulator's ground truth): "
+          + "; ".join(f"{k}: cloned {v['cloned_detected_gw']}/{v['cloned']} with the gateway alone and "
+                      f"{v['cloned_detected_gw2']}/{v['cloned']} with two nodes, own BSSID "
+                      f"{v['own_detected_gw2']}/{v['own']} with two nodes" for k, v in sp.items())
+          + ". The lower A5 rate on the new seeds comes from more own-BSSID attackers in that seed set, not from a "
+          "change in detection.")
+    w("")
+    fa = R["eval"]["false_alarms"]
+    w("False alarms, earlier design: " + "; ".join(
+        f"{sc} " + "/".join(str(E["false_alarms"][f"{sc}|{d}"]["alarms"]) for d in DEPS)
+        for sc in BENIGN if f"{sc}|gw" in E["false_alarms"]) + " (B6 did not exist). Current design: " + "; ".join(
+        f"{sc} " + "/".join(str(fa[f"{sc}|{d}"]["alarms"]) for d in DEPS) for sc in BENIGN if f"{sc}|gw" in fa)
+      + " (gateway alone / + 1 node / + 2 nodes).")
+    w("")
 
 
 def _plain_reading(R: dict) -> str:
@@ -433,11 +566,22 @@ def _plain_reading(R: dict) -> str:
             out.append(
                 f"- Why: the geometry checks do produce evidence in most A4 runs with nodes ({pct(share('A4', 'gw+1'))} "
                 f"with one node, {pct(share('A4', 'gw+2'))} with two), but they also produce evidence in "
-                f"{pct(ben_share)} of benign runs with two nodes (people moving, fading). Their weights "
-                f"({P['w_rssi']} for one witness, {P['w_vec']} across witnesses) are below the frozen threshold "
-                f"({R['frozen']['tuned']['theta']}), so geometry only corroborates other checks and never decides "
-                "alone. Signal strength in the simulation (and in real homes) varies too much for a per-frame test "
+                f"{pct(ben_share)} of benign runs with two nodes (people moving, fading). Their weights are "
+                f"{P['w_rssi']} for one witness and {P['w_vec']} across witnesses against a frozen threshold of "
+                f"{R['frozen']['tuned']['theta']}"
+                + (", so geometry only corroborates other checks and never decides alone. "
+                   if max(P['w_rssi'], P['w_vec']) < R['frozen']['tuned']['theta'] else
+                   f", so the cross-witness form can decide alone; it caused {_geo_fa(R)} and added no attack "
+                   "detection over the other checks. ")
+                + "Signal strength in the simulation (and in real homes) varies too much for a per-frame test "
                 "to separate a twin whose level differs by a few dB from normal variation.")
+        elif s4[2] - s4[0] >= 0.02:
+            out.append(f"- Here the signal-geometry checks alone do add detections with two nodes (A4 {pct(s4[0])} to "
+                       f"{pct(s4[2])}), because at the frozen threshold ({R['frozen']['tuned']['theta']}) one cross-witness "
+                       f"indication (weight {R['frozen']['params']['w_vec']}) can decide. The same evidence caused "
+                       f"{_geo_fa(R)} at the main operating point and appeared in many benign runs (firing table). With "
+                       "one node there is no gain, because the cross-witness form needs two witnesses that are not the "
+                       "cloned access point. The earlier design, with threshold 0.75, showed no geometry gain.")
     out.append("- Two nodes against one node: no difference that the 95% intervals can resolve in any scenario.")
     return "\n".join(out)
 
@@ -460,20 +604,17 @@ def _failure_notes(R: dict) -> str:
     gated = [m for sc in ("A1", "A5") for d in DEPS for m in ev["misses"].get(f"{sc}|{d}", [])
              if m["reason"].startswith("heard, evidence") and not m["cloned"]]
     if gated:
-        P = R["frozen"]["params"]
         t = R["frozen"]["tuned"]
-        top = 1 - (1 - P["w_imp"]) * (1 - P["w_ie_foreign"])
         lines.append(f"- A1, and A5 with the attacker's own BSSID: {len(gated)} misses (all deployments) were heard and "
-                     f"raised unknown-BSSID evidence, but that evidence tops out at {top:.2f} for a twin event "
-                     f"(threshold {t['theta']}) and {P['w_rsn']:.2f} for a downgrade event (threshold "
-                     f"{t['theta_downgrade']}); in some runs the signal was also below the {t['imp_rssi_min']:.0f} dBm gate. "
-                     "At the main operating point these twins are structurally undetectable: development tuning chose "
-                     "zero false alarms from same-SSID neighbours over catching them (see the trade-off table and the "
-                     "sensitive operating point in section 2).")
+                     f"raised unknown-BSSID evidence that stayed below the thresholds (theta_foreign "
+                     f"{t.get('theta_foreign', t['theta'])}, downgrade "
+                     f"{t['theta_downgrade']}) or below the {t['imp_rssi_min']:.0f} dBm signal gate. Typical case: a "
+                     "naive twin with its own hardware's elements (no copy evidence) that is not stronger than the "
+                     "strongest neighbouring network at any witness, i.e. an attacker outside the home.")
     return "\n".join(lines)
 
 
-SIM_NOTES = """## 10. Simulator assumptions and limits
+SIM_NOTES = """## 11. Simulator assumptions and limits
 
 What the simulator models (all randomness from the seed; it only writes files):
 

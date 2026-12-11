@@ -288,3 +288,41 @@ def sustained_start(times: Sequence[float], max_gap: float = 3.0) -> float:
             break
         start = a
     return start
+
+
+_STATIC_CACHE: dict[bytes, dict] = {}
+
+
+def static_elements(blob: bytes) -> dict:
+    """The elements a router model sends unchanged: {element key: body}. Leaves out dynamic and
+    channel- or SSID-dependent elements, and the RSN element (security is compared separately)."""
+    hit = _STATIC_CACHE.get(blob)
+    if hit is not None:
+        return hit
+    out = {}
+    for eid, body in walk_ies(blob):
+        if eid in DYNAMIC_IDS or eid in VOLATILE_CONTENT_IDS or eid == 48:
+            continue
+        if eid == 255 and body:
+            if body[0] in DYNAMIC_EXT_IDS or body[0] in VOLATILE_EXT_IDS:
+                continue
+            key = f"255.{body[0]}"
+        elif eid == 221 and len(body) >= 4:
+            key = f"221.{body[:3].hex()}.{body[3]}"
+        else:
+            key = str(eid)
+        out.setdefault(key, body)
+    if len(_STATIC_CACHE) >= _CACHE_MAX:
+        _STATIC_CACHE.clear()
+    _STATIC_CACHE[blob] = out
+    return out
+
+
+def copy_fraction(home: dict, other: dict) -> tuple[int, int]:
+    """(identical, total): how many of the home access point's static elements the other transmitter
+    sends byte for byte, and how many there are. Extra elements the other one sends count against it."""
+    if not home:
+        return 0, 0
+    same = sum(1 for k, v in home.items() if other.get(k) == v)
+    total = len(set(home) | set(other))
+    return same, total
