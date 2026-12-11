@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from . import __version__
 from . import config
-from . import translate
+from . import integrations, translate
 from .assistant import Assistant, AssistantError, AssistantSettings, RateLimiter, client_key
 from .config import db_path
 from .contract import INCIDENT_TYPES, ContractError, format_utc, parse_utc
@@ -435,6 +435,7 @@ def create_app(
 
     from .whatif_routes import build_router as whatif_router  # migration what-if and dry-run USP plan
     app.include_router(whatif_router(store, queries_for))
+    integrations.mount(app, store, queries_for, replay)  # export, webhooks, delivery lag
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
 

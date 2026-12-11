@@ -8,6 +8,7 @@ import { Bar, BarChart, CartesianGrid, Cell, LabelList, XAxis, YAxis } from "rec
 
 import { FleetWhatIfCard } from "@/components/migration-whatif"
 import { useFleetClock } from "@/components/app-shell"
+import { DeliveredLateBadge } from "@/components/delivery"
 import { FEED_LIMIT, LiveIndicator, feedLabel, useLiveData } from "@/components/live"
 import { ApiError, Eyebrow, KindBadge, Mono, PageHeader, PageSkeleton, StatusBadge } from "@/components/status"
 import { TriageActions } from "@/components/triage"
@@ -462,6 +463,7 @@ function RecentEvents() {
                         <Mono>{i.home_id}</Mono> · {i.building_id ?? "stand-alone"}
                       </span>
                     </span>
+                    <DeliveredLateBadge item={i} className="hidden sm:inline-flex" />
                     <span className="font-mono text-[12px] text-muted-foreground">{fmtTimeSec(i.ts)}</span>
                   </Link>
                 </motion.li>
@@ -531,6 +533,7 @@ function RecentIncidents() {
               </span>
               <span className="flex items-center gap-1">
                 {i.escalated ? <Badge variant="critical">Escalated</Badge> : null}
+                <DeliveredLateBadge item={i} />
                 <KindBadge kind={i.kind} />
               </span>
               <span className="col-span-2 truncate text-[12px] text-muted-foreground">

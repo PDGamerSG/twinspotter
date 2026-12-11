@@ -525,3 +525,129 @@ export function postTriage(eventId: string, state: TriageState, note?: string | 
     ...(note ? { note } : {}),
   })
 }
+
+/* ---- delivery lag, export and webhooks (Integrations page) ---------------------------------------------- */
+
+/** Delivery fields the API adds to incidents and feed items: how long after detection the event reached the
+ * Fleet service. `delayed` is true above the server's threshold (300 s by default), e.g. after a WAN outage. */
+export interface DeliveryInfo {
+  received_at?: string | null
+  delivery_lag_s?: number | null
+  delayed?: boolean
+}
+// Interface merging: incidents and feed items carry the delivery fields.
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface Incident extends DeliveryInfo {}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface FeedItem extends DeliveryInfo {}
+
+export type ExportFormat = "ocsf" | "cef" | "syslog" | "jsonl"
+
+/** Fetch an export (with the session header, so this browser's triage is reflected) and save it as a file. */
+export async function downloadExport(query: string): Promise<number> {
+  const r = await fetch(`${BASE}/v1/incidents/export?${query}`, { headers: apiHeaders() })
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
+  const blob = await r.blob()
+  const name = /filename="([^"]+)"/.exec(r.headers.get("content-disposition") ?? "")?.[1] ?? "twinspotter-incidents.txt"
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement("a")
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  return Number(r.headers.get("x-twinspotter-count") ?? 0)
+}
+
+/** The first lines of an export, for a preview. */
+export async function exportPreview(query: string, signal?: AbortSignal): Promise<string> {
+  const r = await fetch(`${BASE}/v1/incidents/export?${query}&download=false`, { headers: apiHeaders(), signal })
+  if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
+  return r.text()
+}
+
+export interface WebhookDestination {
+  name: string
+  target: string
+  demo: boolean
+  secret: string
+  filters: { kinds: IncidentKind[] | null; min_severity: Severity | null; buildings: string[] | null }
+  payload: "twinspotter" | "ocsf"
+  backoff_s: number[]
+}
+
+export interface WebhookAttempt {
+  attempt: number
+  at: string
+  status: number | null
+  ok: boolean
+  error: string | null
+  ms: number
+  signature: string
+}
+
+export interface WebhookDelivery {
+  webhook_id: string
+  destination: string
+  demo: boolean
+  event_id: string
+  home_id: string
+  building_id: string | null
+  kind: IncidentKind
+  severity: Severity
+  type: string
+  ts: string
+  title: string
+  delivery_lag_s: number | null
+  delayed: boolean
+  created_at: string
+  status: "pending" | "retrying" | "delivered" | "failed"
+  next_attempt_at: string | null
+  attempts: WebhookAttempt[]
+}
+
+export interface DemoSinkReceipt {
+  webhook_id: string
+  received_at: string
+  attempt: number
+  signature: string
+  timestamp: number
+  verified: boolean
+  verification: string
+  body_bytes: number
+  payload: { type: string; id: string; source: string; data: Record<string, unknown> }
+}
+
+export interface WebhookStatus {
+  simulated: boolean
+  signature: { scheme: string; spec: string; headers: string[]; signed_content: string; tolerance_s: number }
+  configured_by: string
+  destinations: WebhookDestination[]
+  config_errors: string[]
+  stats: { pending: number; delivered: number; failed: number; dropped: number; log_size: number }
+  deliveries: WebhookDelivery[]
+  demo_sink: { enabled: boolean; note: string; received: DemoSinkReceipt[] } | null
+}
+
+export interface DelayedIncident extends DeliveryInfo {
+  event_id: string
+  home_id: string
+  building_id: string | null
+  ts: string
+  type: string
+  severity: Severity
+  kind: IncidentKind
+  subject_bssid: string | null
+}
+
+export interface FleetDelivery {
+  threshold_s: number
+  delayed_events: number
+  delayed_incidents: number
+  homes_with_delayed: number
+  max_lag_s: number
+  window_hours: number | null
+  recent_delayed_incidents: DelayedIncident[]
+  simulated_outages: { home_id: string; building_id: string | null; starts_after_h: number; minutes: number; simulated: boolean }[]
+}

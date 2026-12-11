@@ -7,6 +7,12 @@ start, as wall-clock time passes, looping forever: the lead block (a campaign th
 showcase file) comes first. Every replayed event gets a fresh `event_id` and the timestamp at which it is
 replayed; the rest of its body is unchanged.
 
+Simulated WAN outages (TWINSPOTTER_REPLAY_WAN_OUTAGES, default 3 per period): for one home at a time the
+gateway's link is "down" for 40 minutes around one of its incidents. Its events in that window keep their
+original `ts` but are ingested only when the window ends, in one burst, as the edge uplink would send its
+spool. The homes and windows are chosen from the file, deterministically (see `plan_outages`), and the
+seeded history carries the same late deliveries. The file itself is unchanged.
+
 Replayed events go through `Store.ingest`, the same contract validation as `POST /v1/events`; read-only mode
 blocks HTTP ingest only. Events older than the retention window are deleted (the newest readiness report of
 each home is kept) and the table is capped. Everything replayed is simulation; nothing is radio traffic.
@@ -26,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import config
-from .contract import format_utc, parse_utc
+from .contract import INCIDENT_TYPES, format_utc, parse_utc
 from .store import IngestResult, Store
 
 log = logging.getLogger("twinspotter.replay")
@@ -34,6 +40,38 @@ log = logging.getLogger("twinspotter.replay")
 REPLAY_NS = uuid.UUID("0b6d6f0e-3f0c-4d55-9a57-3c1b8a6f2e41")
 HOUR = 3600.0
 BATCH = 5000
+OUTAGE_BEFORE_S = 10 * 60.0      # a simulated outage starts this long before the incident it is built around
+OUTAGE_S = 40 * 60.0             # and lasts this long
+
+
+@dataclass(frozen=True)
+class Outage:
+    """A simulated WAN outage of one home, in timeline offsets: events of `home_id` with start <= offset < end
+    are held back and delivered at `end`."""
+
+    home_id: str
+    building_id: str | None
+    start: float
+    end: float
+
+    def holds(self, ev: dict[str, Any], offset: float) -> bool:
+        return ev.get("home_id") == self.home_id and self.start <= offset < self.end
+
+
+def plan_outages(timeline: list[tuple[float, dict[str, Any]]], lead: float, period: float, count: int) -> list[Outage]:
+    """Up to `count` outages, each around the first incident after an evenly spaced point of the timeline
+    (the first just after the lead block, so a fresh demo shows one soon), each for a different home."""
+    out: list[Outage] = []
+    incidents = [(off, ev) for off, ev in timeline if ev.get("type") in INCIDENT_TYPES and off >= lead]
+    for i in range(max(0, count)):
+        mark = lead + (period - lead) * i / max(1, count)
+        for off, ev in incidents:
+            start = max(lead, off - OUTAGE_BEFORE_S)
+            if off < mark or any(o.home_id == ev["home_id"] or start < o.end for o in out):
+                continue
+            out.append(Outage(ev["home_id"], ev.get("building_id"), start, min(period, start + OUTAGE_S)))
+            break
+    return out
 
 
 @dataclass(frozen=True)
@@ -45,6 +83,7 @@ class ReplaySettings:
     tick_s: float = 5.0              # how often due events are ingested
     retention_hours: float = 192.0   # events older than this are deleted (newest readiness per home kept)
     max_events: int = 60_000         # hard cap on stored events (oldest heartbeats go first)
+    wan_outages: int = 0             # simulated WAN outages per period (late, bursty deliveries; env default 3)
 
     @classmethod
     def from_env(cls) -> "ReplaySettings":
@@ -56,6 +95,7 @@ class ReplaySettings:
             tick_s=config.env_float("TWINSPOTTER_REPLAY_INTERVAL_S", 5.0, minimum=0.1),
             retention_hours=config.env_float("TWINSPOTTER_REPLAY_RETENTION_HOURS", 192.0, minimum=1.0),
             max_events=config.env_int("TWINSPOTTER_REPLAY_MAX_EVENTS", 60_000, minimum=1000),
+            wan_outages=config.env_int("TWINSPOTTER_REPLAY_WAN_OUTAGES", 3, minimum=0),
         )
 
 
@@ -110,6 +150,9 @@ class Replay:
         self.last_prune = 0.0
         self.replayed = 0
         self.rejected = 0
+        self.outages = plan_outages(self.timeline, self.lead, self.period, settings.wan_outages)
+        self.held: list[tuple[float, dict[str, Any]]] = []   # (release time, event) for events behind an outage
+        self.delivered_late = 0
 
     @classmethod
     def from_env(cls, store: Store, clock: Callable[[], float] | None = None) -> "Replay":
@@ -121,10 +164,14 @@ class Replay:
     def _rewrite(self, ev: dict[str, Any], cycle: int, ts: float) -> dict[str, Any]:
         return {**ev, "event_id": replay_id(str(ev.get("event_id")), cycle), "ts": _iso(ts)}
 
-    def _ingest(self, events: list[dict[str, Any]]) -> IngestResult:
+    def _outage(self, ev: dict[str, Any], offset: float) -> Outage | None:
+        return next((o for o in self.outages if o.holds(ev, offset)), None)
+
+    def _ingest(self, events: list[dict[str, Any]], received_at: Callable[[dict[str, Any]], str] | None = None,
+                notify: bool = True) -> IngestResult:
         total = IngestResult()
         for i in range(0, len(events), BATCH):
-            r = self.store.ingest(events[i : i + BATCH])
+            r = self.store.ingest(events[i : i + BATCH], received_at=received_at, notify=notify)
             total.accepted += r.accepted
             total.duplicates += r.duplicates
             total.conflicts += r.conflicts
@@ -141,10 +188,20 @@ class Replay:
         """Reset the database and load the timeline (after the lead block) as history ending at `now`."""
         now = self.clock() if now is None else now
         self.store.reset()
-        history = [self._rewrite(ev, 0, now - (self.period - off)) for off, ev in self.timeline if off >= self.lead]
+        history, late = [], {}
+        for off, ev in self.timeline:
+            if off < self.lead:
+                continue
+            rewritten = self._rewrite(ev, 0, now - (self.period - off))
+            history.append(rewritten)
+            o = self._outage(ev, off)
+            if o is not None:  # delivered when the simulated outage ended
+                late[rewritten["event_id"]] = _iso(now - (self.period - o.end))
         self.start, self.cycle, self.index = now, 1, 0
         self.last_prune = now
-        return self._ingest(history)
+        self.held = []
+        # history counts as delivered on time, except behind a simulated outage; it is not sent to webhooks
+        return self._ingest(history, received_at=lambda e: late.get(e["event_id"], e["ts"]), notify=False)
 
     def _due_time(self, cycle: int, offset: float) -> float:
         assert self.start is not None
@@ -172,9 +229,19 @@ class Replay:
             t = self._due_time(self.cycle, off)
             if t > now:
                 break
-            due.append(self._rewrite(ev, self.cycle, t))
+            o = self._outage(ev, off)
+            if o is None:
+                due.append(self._rewrite(ev, self.cycle, t))
+            else:  # the gateway's link is down: it keeps the event and sends it when the outage ends
+                self.held.append((self._due_time(self.cycle, o.end), self._rewrite(ev, self.cycle, t)))
             self.index += 1
-        result = self._ingest(due) if due else IngestResult()
+        released = [ev for when, ev in self.held if when <= now]
+        if released:
+            self.held = [(when, ev) for when, ev in self.held if when > now]
+            self.delivered_late += len(released)
+            due = sorted(due + released, key=lambda e: e["ts"])
+        stamp = _iso(now)
+        result = self._ingest(due, received_at=lambda e: stamp) if due else IngestResult()
         if now - self.last_prune >= 60.0:
             self.prune(now)
         return result
@@ -194,6 +261,18 @@ class Replay:
             "started": _iso(self.start) if self.start is not None else None,
             "replayed": self.replayed,
             "rejected": self.rejected,
+            "wan_outages": [
+                {
+                    "home_id": o.home_id,
+                    "building_id": o.building_id,
+                    "starts_after_h": round(o.start / HOUR, 2),
+                    "minutes": round((o.end - o.start) / 60),
+                    "simulated": True,
+                }
+                for o in self.outages
+            ],
+            "held_events": len(self.held),
+            "delivered_late": self.delivered_late,
         }
 
     async def run_forever(self) -> None:

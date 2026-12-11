@@ -132,7 +132,9 @@ def build_server(store: Store) -> MCPServer:
         'notice' (a new same-name network to confirm, not an attack). A notice with `escalated` true
         was followed by an alarm from the same BSSID in that home. Each incident has a triage `state`
         (open, acknowledged, resolved, known_neighbour) and `triage` (note, actor, time; `suppressed` true
-        for a notice from a BSSID already on the home's allowlist)."""
+        for a notice from a BSSID already on the home's allowlist). `delivery_lag_s` is how long after
+        detection the event reached the fleet service; `delayed` is true above the threshold (300 s by
+        default), for example when the gateway's WAN link was down and it sent its queue later."""
         try:
             rows = q.incidents(
                 home_id=home_id,
