@@ -15,6 +15,7 @@ const NAV = [
   { to: "/fleet", label: "Fleet", match: "/fleet" },
   { to: "/homes", label: "Home", match: "/homes" },
   { to: "/campaigns", label: "Campaigns", match: "/campaigns" },
+  { to: "/buildings", label: "Buildings", match: "/buildings" },
   { to: "/explorer", label: "Explorer", match: "/explorer" },
   { to: "/health", label: "Health", match: "/health" },
   { to: "/integrations", label: "Integrations", match: "/integrations" },
