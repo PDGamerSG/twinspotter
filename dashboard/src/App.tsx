@@ -8,6 +8,7 @@ import { HomeIndex, HomePage } from "@/pages/home"
 import { IntegrationsPage } from "@/pages/integrations"
 import { HouseholdPage } from "@/pages/household"
 import { LandingPage } from "@/pages/landing"
+import { PrivacyPage } from "@/pages/privacy"
 
 export function App() {
   return (
@@ -20,6 +21,7 @@ export function App() {
         <Route path="campaigns" element={<CampaignsPage />} />
         <Route path="explorer" element={<ExplorerPage />} />
         <Route path="integrations" element={<IntegrationsPage />} />
+        <Route path="privacy" element={<PrivacyPage />} />
       </Route>
       <Route path="h/:token" element={<HouseholdPage />} />
       <Route path="*" element={<Navigate to="/fleet" replace />} />
