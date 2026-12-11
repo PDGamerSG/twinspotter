@@ -71,6 +71,8 @@ export interface EraseCounts {
   triage: number
   allowlist_entries: number
   translations: number
+  /** Household confirmation links of the home (older APIs leave it out). */
+  household_prompts?: number
 }
 
 export interface EraseReceipt {

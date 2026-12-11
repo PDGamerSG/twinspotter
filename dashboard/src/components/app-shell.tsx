@@ -23,8 +23,24 @@ const NAV = [
 
 function Nav() {
   const { pathname } = useLocation()
+  const ref = React.useRef<HTMLElement>(null)
+  // On a narrow screen the nav scrolls sideways: keep the current page's tab in view.
+  React.useEffect(() => {
+    const nav = ref.current
+    const current = nav?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!nav || !current || nav.scrollWidth <= nav.clientWidth) return
+    const box = nav.getBoundingClientRect()
+    const tab = current.getBoundingClientRect()
+    if (tab.left < box.left || tab.right > box.right) {
+      nav.scrollLeft += tab.left - box.left - (box.width - tab.width) / 2
+    }
+  }, [pathname])
   return (
-    <nav aria-label="Dashboard" className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-secondary p-0.5">
+    <nav
+      ref={ref}
+      aria-label="Dashboard"
+      className="flex max-w-full items-center gap-0.5 overflow-x-auto rounded-full bg-secondary p-0.5"
+    >
       {NAV.map((n) => {
         const active = pathname.startsWith(n.match)
         return (

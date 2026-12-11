@@ -268,6 +268,11 @@ function Counts({ counts }: { counts: EraseCounts }) {
       <span className="font-mono">{counts.triage}</span> triage rows (
       <span className="font-mono">{counts.allowlist_entries}</span> on the allowlist),{" "}
       <span className="font-mono">{counts.translations}</span> cached translations
+      {counts.household_prompts !== undefined ? (
+        <>
+          , <span className="font-mono">{counts.household_prompts}</span> household links
+        </>
+      ) : null}
     </span>
   )
 }

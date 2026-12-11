@@ -549,6 +549,7 @@ Client configuration (any MCP host that launches stdio servers):
 | `fleet_migration_whatif` | `limit` | The fleet what-if of `GET /v1/fleet/whatif` |
 | `home_usp_plan` | `home_id`, `target` (`plan` or a what-if target) | The dry-run USP operations of `GET /v1/homes/{id}/plan/usp` |
 | `fleet_health` | `home_id` (optional), `limit` | Witness health and coverage posture of `GET /v1/fleet/health`, or one home's health (without the series) |
+| `household_answers` | `home_id` (optional) | Household confirmation state of notices put to a household, the counts and the operator queue (see "Household confirmation"); never the links |
 
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
 The tools read triage state and allowlists but cannot write them: there is no triage tool,
@@ -886,9 +887,9 @@ figures all week, so the health view of the replay would be all green. With
 without incidents when it loads the file (`twinspotter_cloud/health_sim.py`; the file is
 unchanged): three homes with two nodes report one witness fewer for 12 hours, one home with one
 node sends no heartbeat for 9 hours, one gateway-only home reports 3.1 % CPU for 48 hours. The
-homes are picked deterministically (a hash of the home ID); the windows sit at the end of the
-week, so a fresh replay opens with two homes missing a witness, one stale home and one over
-budget, and wrap into the next loop. `GET /v1/replay` and `GET /v1/fleet/health` list them with
+homes are picked deterministically (a hash of the home ID); all windows but one witness window
+(mid-week) sit at the end of the week, so a fresh replay opens with two homes missing a witness,
+one stale home and one over budget, and wrap into the next loop. `GET /v1/replay` and `GET /v1/fleet/health` list them with
 `simulated: true` and the note "scripted for the demo, not produced by the engine".
 
 ```bash

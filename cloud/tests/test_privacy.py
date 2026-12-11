@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from factories import downgrade, heartbeat, readiness, twin
 from twinspotter_cloud import privacy
+from twinspotter_cloud.queries import Queries
 from twinspotter_cloud.api import create_app
 from twinspotter_cloud.contract import format_utc
 from twinspotter_cloud.store import Store
@@ -202,6 +203,37 @@ def test_retention_coexists_with_replay_pruning(store):
     kept = present(store)
     assert set(ids["heartbeat:3"]) <= kept and set(ids["twin_detected:3"]) <= kept
     assert not set(ids["twin_detected:10"]) & kept
+
+
+def test_replay_pruning_an_alarm_does_not_put_its_bssid_back_on_the_allowlist(store):
+    """The replay prunes on its own, shorter window. When it deletes the alarm that revoked an allowlist entry, the
+    entry must go too: otherwise the BSSID returns to `known_neighbours` and the gateway skips it again."""
+    bssid = "02:00:00:00:00:77"
+    notice = twin(ts=ago(10), severity="warning", bssid_cloned=False, subject_bssid=bssid)
+    alarm = twin(ts=ago(9), severity="critical", subject_bssid=bssid)
+    store.ingest([notice, heartbeat(ts=ago(0))])
+    store.put_triage({"event_id": notice["event_id"], "home_id": "home-0001", "subject_bssid": bssid,
+                      "kind": "notice", "state": "known_neighbour", "note": None, "actor": "operator",
+                      "updated_at": ago(10)})
+    store.ingest([alarm])
+    q = Queries(store)
+    assert q.allowlist("home-0001")["known_neighbours"] == []  # revoked by the alarm
+    store.prune(NOW.timestamp() - 8 * 86400, max_events=None)  # the replay's 192 h window drops both
+    assert alarm["event_id"] not in present(store)
+    assert bssid not in q.allowlist("home-0001")["known_neighbours"]
+
+
+def test_replay_row_cap_dropping_an_alarm_does_not_restore_the_allowlist(store):
+    bssid = "02:00:00:00:00:78"
+    notice = twin(ts=ago(3), severity="warning", bssid_cloned=False, subject_bssid=bssid)
+    alarm = twin(ts=ago(2), severity="critical", subject_bssid=bssid)
+    store.ingest([notice, alarm, heartbeat(ts=ago(0)), twin(ts=ago(1), subject_bssid="02:00:00:00:00:79")])
+    store.put_triage({"event_id": notice["event_id"], "home_id": "home-0001", "subject_bssid": bssid,
+                      "kind": "notice", "state": "known_neighbour", "note": None, "actor": "operator",
+                      "updated_at": ago(3)})
+    store.prune(0.0, max_events=1)  # the cap: heartbeats go first, then the oldest events
+    assert alarm["event_id"] not in present(store)
+    assert bssid not in Queries(store).allowlist("home-0001")["known_neighbours"]
 
 
 def test_retention_policy_from_env(monkeypatch):
