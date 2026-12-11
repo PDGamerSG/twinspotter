@@ -148,7 +148,8 @@ def _cmd_run(a) -> int:
         st = spool.stats()
         if sender is not None:
             print(f"uplink: {sender.stats['delivered']} delivered ({sender.stats['accepted']} new, "
-                  f"{sender.stats['duplicates']} already held), {sender.stats['rejected']} rejected, "
+                  f"{sender.stats['duplicates']} already held, {sender.stats['conflicts']} conflicts), "
+                  f"{sender.stats['rejected']} rejected, "
                   f"{remaining} waiting in {st['path']}", file=sys.stderr)
         else:
             print(f"spool: {st['rows']} events waiting in {st['path']}", file=sys.stderr)
@@ -175,8 +176,9 @@ def _cmd_uplink(a, ap) -> int:
         else:
             remaining = sender.flush(timeout=a.timeout)
         s = sender.stats
-        print(f"uplink: {s['delivered']} delivered ({s['accepted']} new, {s['duplicates']} already held), "
-              f"{s['rejected']} rejected, {remaining} waiting in {spool.path}", file=sys.stderr)
+        print(f"uplink: {s['delivered']} delivered ({s['accepted']} new, {s['duplicates']} already held, "
+              f"{s['conflicts']} conflicts), {s['rejected']} rejected, {remaining} waiting in {spool.path}",
+              file=sys.stderr)
         return 0 if remaining == 0 else 3
     finally:
         spool.close()

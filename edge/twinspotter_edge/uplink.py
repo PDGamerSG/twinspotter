@@ -57,8 +57,8 @@ from .events import dumps
 
 log = logging.getLogger("twinspotter_edge.uplink")
 
-DEFAULT_MAX_ROWS = 50_000
-DEFAULT_MAX_BYTES = 32 * 1024 * 1024
+DEFAULT_MAX_ROWS = 20_000
+DEFAULT_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_BATCH = 200
 TOKEN_ENV = "TWINSPOTTER_UPLINK_TOKEN"
 USER_AGENT = f"twinspotter-edge/{__version__}"
