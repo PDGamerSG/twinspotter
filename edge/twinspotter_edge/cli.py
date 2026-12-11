@@ -3,6 +3,7 @@
     python -m twinspotter_edge run --home home.json --pcap gw=gw.pcap --pcap node-1=node-1.pcap --out events.jsonl
     python -m twinspotter_edge run ... --uplink https://fleet.example --spool /var/lib/twinspotter/spool.db
     python -m twinspotter_edge uplink --spool /var/lib/twinspotter/spool.db --url https://fleet.example [--follow]
+    python -m twinspotter_edge tr181 --home home.json --snapshot snap.json --state state.json --out events.jsonl
 
 Reads capture files only; nothing is transmitted on the radio. `--uplink` sends events over the WAN to the fleet
 cloud through a durable spool (see `uplink.py`); the bearer token, if any, comes from TWINSPOTTER_UPLINK_TOKEN.
@@ -18,6 +19,7 @@ import threading
 from collections import Counter
 
 from . import events as E
+from . import tr181 as TR
 from . import uplink as U
 from .capture import PcapSource
 from .engine import run_home
@@ -88,10 +90,29 @@ def main(argv=None) -> int:
     u.add_argument("--status", action="store_true", help="print the spool's state as JSON and exit")
     _spool_args(u)
     _sender_args(u)
+    t = sub.add_parser("tr181", help="Ready and notices from a TR-181 data model snapshot (no capture)")
+    t.add_argument("--home", required=True, help="home configuration JSON")
+    t.add_argument("--snapshot", required=True, help="TR-181 parameters as JSON (flat, nested or USP GetResp)")
+    t.add_argument("--state", help="JSON file of BSSIDs that already raised a notice or alarm; without it, every "
+                                   "run starts afresh")
+    t.add_argument("--learn", action="store_true", help="record same-SSID networks in this scan as already present "
+                                                        "and raise nothing for them (needs --state to persist)")
+    t.add_argument("--out", help="output events, JSON lines")
+    t.add_argument("--uplink", metavar="URL", help="fleet cloud base URL (through the spool)")
+    t.add_argument("--spool", help=f"spool file or directory (default with --uplink: ./{DEFAULT_SPOOL})")
+    t.add_argument("--flush-timeout", type=float, default=30.0,
+                   help="seconds to keep trying to send; what is left stays in the spool")
+    t.add_argument("--params", help="parameter JSON (defaults: the frozen values)")
+    _spool_args(t)
+    _sender_args(t)
     a = ap.parse_args(argv)
 
     if a.cmd == "uplink":
         return _cmd_uplink(a, ap)
+    if a.cmd == "tr181":
+        if not (a.out or a.uplink or a.spool):
+            ap.error("tr181 needs --out, --uplink or --spool")
+        return _cmd_tr181(a)
     if not (a.out or a.uplink or a.spool):
         ap.error("run needs --out, --uplink or --spool")
     return _cmd_run(a)
@@ -155,6 +176,52 @@ def _cmd_run(a) -> int:
             print(f"spool: {st['rows']} events waiting in {st['path']}", file=sys.stderr)
         spool.close()
     return 1 if bad else 0
+
+
+def _cmd_tr181(a) -> int:
+    with open(a.home) as f:
+        home = json.load(f)
+    P = Params.load(a.params) if a.params else Params()
+    state = TR.NoticeState.load(a.state, home["home_id"])
+    res = TR.from_snapshot(home, TR.load_snapshot(a.snapshot), state=state, P=P, learn=a.learn)
+    good = []
+    for ev in res.events:
+        problems = E.validate_event(ev)
+        if problems:
+            print(f"contract problem in {ev['type']}: {problems}", file=sys.stderr)
+        else:
+            good.append(ev)
+    if a.out:
+        with open(a.out, "w") as f:
+            for ev in good:
+                f.write(E.dumps(ev) + "\n")
+    if a.uplink or a.spool:
+        _logging()
+        if a.uplink and not a.spool:
+            a.spool = DEFAULT_SPOOL
+        spool = _open_spool(a)
+        try:
+            for ev in good:
+                spool.append(ev)
+            if a.uplink:
+                sender = _make_uplink(spool, a.uplink, a)
+                remaining = sender.flush(timeout=a.flush_timeout)
+                s = sender.stats
+                print(f"uplink: {s['delivered']} delivered ({s['accepted']} new, {s['duplicates']} already held), "
+                      f"{s['rejected']} rejected, {remaining} waiting in {spool.path}", file=sys.stderr)
+            else:
+                print(f"spool: {spool.stats()['rows']} events waiting in {spool.path}", file=sys.stderr)
+        finally:
+            spool.close()
+    state.save()      # after the events are written or spooled, so a crash before this repeats rather than loses
+    sm = res.summary
+    print(f"TR-181 {sm['data_model']} snapshot at {sm['ts']}: SSID {sm['ssid']!r}, ModeEnabled {sm['mode_enabled']!r}"
+          f" -> {sm['security_mode']} ({sm['mode_source']}); Ready: {sm['readiness']}; {sm['stations']} stations read, "
+          f"{len(sm['sta_skipped'])} skipped; scan: {sm['scan']}; {sm['notices']} notices, {sm['alarms']} alarms"
+          + (f" -> {a.out}" if a.out else ""), file=sys.stderr)
+    for s in sm["sta_skipped"]:
+        print(f"  skipped station {s['mac'] or '?'}: {s['reason']}", file=sys.stderr)
+    return 1 if len(good) != len(res.events) else 0
 
 
 def _cmd_uplink(a, ap) -> int:
