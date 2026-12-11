@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "twinspotter-sim"
+version = "0.1.0"
+description = "TwinSpotter home and attack simulator: writes synthetic radiotap captures, one per witness. It never transmits."
+requires-python = ">=3.11"
+dependencies = ["scapy>=2.5", "numpy>=1.26"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[tool.setuptools]
+packages = ["twinspotter_sim"]
