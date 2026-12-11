@@ -96,7 +96,7 @@ describe("how it works page", () => {
     }
     expect(html).toContain("Simulation")
     expect(html).toContain("4000-4149")
-    expect(html).toContain("11 read-only tools")
+    expect(html).toContain("12 read-only tools")
   })
 
   it("links to the report and the fleet", () => {
