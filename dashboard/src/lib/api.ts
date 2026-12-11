@@ -2,7 +2,8 @@ import * as React from "react"
 
 export type Severity = "info" | "warning" | "critical"
 export type HomeStatus = Severity | "ok"
-export type Lang = "en" | "hi" | "ta"
+/** Explanation language code: en, hi, ta (templates) or a machine-translated one such as bn. */
+export type Lang = string
 export type Verdict = "wpa3_ready" | "needs_transition" | "legacy"
 
 export interface Evidence {
@@ -197,6 +198,59 @@ export interface Explanation {
   evidence: string[]
   steps: string[]
   fields_used: string[]
+  requested_lang: string
+  source: "template" | "machine_translation"
+  translation_withheld: boolean
+  withheld_reason: string | null
+}
+
+export interface ExplainLanguage {
+  code: string
+  name: string
+  native_name: string
+  source: "template" | "machine_translation"
+}
+
+export interface ExplainLanguages {
+  machine_translation_enabled: boolean
+  languages: ExplainLanguage[]
+}
+
+export interface AssistantStatus {
+  enabled: boolean
+  reason: string | null
+  model: string
+  daily_limit: number
+  used_today: number
+  remaining_today: number
+  per_client_per_minute: number
+  max_question_chars: number
+  languages: { code: string; name: string }[]
+  suggested_questions: string[]
+}
+
+export interface AssistantToolCall {
+  name: string
+  arguments: Record<string, unknown>
+  summary: string
+  is_error: boolean
+}
+
+export interface AssistantAnswer {
+  answer: string
+  tool_calls: AssistantToolCall[]
+  model: string
+  lang: string
+  turns: number
+  turn_limit_reached: boolean
+  truncated: boolean
+  refused: boolean
+  data_note: string
+}
+
+export interface AssistantTurn {
+  role: "user" | "assistant"
+  content: string
 }
 
 const BASE = import.meta.env.VITE_API_BASE ?? ""
@@ -212,6 +266,34 @@ export async function getJSON<T>(path: string, signal?: AbortSignal): Promise<T>
       /* keep status text */
     }
     throw new Error(detail)
+  }
+  return (await r.json()) as T
+}
+
+export class ApiError extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+export async function postJSON<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const r = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal,
+  })
+  if (!r.ok) {
+    let detail = `${r.status} ${r.statusText}`
+    try {
+      const b = await r.json()
+      if (b?.detail) detail = typeof b.detail === "string" ? b.detail : JSON.stringify(b.detail)
+    } catch {
+      /* keep status text */
+    }
+    throw new ApiError(r.status, detail)
   }
   return (await r.json()) as T
 }

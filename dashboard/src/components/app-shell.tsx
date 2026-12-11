@@ -3,12 +3,13 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { Link, Outlet, useLocation } from "react-router"
 
+import { AssistantPanel } from "@/components/assistant-panel"
 import { useTheme } from "@/components/theme-provider"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useApi, type FleetSummary } from "@/lib/api"
+import { useApi, type AssistantStatus, type FleetSummary } from "@/lib/api"
 import { fmtTime } from "@/lib/format"
 
 export const FleetClockContext = React.createContext<string | null>(null)
@@ -51,6 +52,7 @@ function ThemeToggle() {
 export function AppShell() {
   const { pathname } = useLocation()
   const summary = useApi<FleetSummary>("/v1/fleet/summary")
+  const assistant = useApi<AssistantStatus>("/v1/assistant/status")
   const clock = summary.data?.fleet_clock ?? null
 
   return (
@@ -81,6 +83,7 @@ export function AppShell() {
               })}
             </nav>
             <div className="ml-auto flex items-center gap-3">
+              {assistant.data?.enabled ? <AssistantPanel status={assistant.data} /> : null}
               <Badge variant="outline" className="font-mono uppercase tracking-wide">
                 Simulated data
               </Badge>

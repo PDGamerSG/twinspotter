@@ -358,3 +358,16 @@ def explain_event(ev: dict[str, Any], lang: str = "en") -> dict[str, Any]:
         **body,
         "fields_used": FIELDS_USED[ev["type"]],
     }
+
+
+def template_version() -> str:
+    """Short hash of the English templates. Machine translations are made from the English output,
+    so a change to any English template or check name gives a new version and invalidates them."""
+    import hashlib
+    import json
+
+    blob = json.dumps({"t": TEMPLATES["en"], "c": CHECK_NAMES["en"]}, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
+
+
+TEMPLATE_VERSION = template_version()

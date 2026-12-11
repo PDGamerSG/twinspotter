@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { Progress } from "@/components/ui/progress"
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -18,6 +19,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import {
   useApi,
   type Evidence,
+  type ExplainLanguages,
   type Explanation,
   type HomeDetail,
   type HomeRow,
@@ -249,6 +251,10 @@ function EvidenceTable({ evidence }: { evidence: Evidence[] }) {
 function ExplanationCard({ eventId, label }: { eventId: string | null; label: string }) {
   const [lang, setLang] = React.useState<Lang>("en")
   const ex = useApi<Explanation>(eventId ? `/v1/explain/${eventId}?lang=${lang}` : null)
+  const langs = useApi<ExplainLanguages>("/v1/explain/languages")
+  const machine = (langs.data?.languages ?? []).filter((l) => l.source === "machine_translation")
+  const machineItems = machine.map((l) => ({ value: l.code, label: `${l.native_name} · ${l.name}` }))
+  const isTemplate = LANGS.some((l) => l.value === lang)
   const e = ex.data
   return (
     <Card className="col-span-5 self-start">
@@ -258,20 +264,43 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
           Built from this event's own fields with fixed templates. {label}
         </CardDescription>
         <CardAction>
-          <ToggleGroup
-            variant="outline"
-            size="sm"
-            spacing={0}
-            value={[lang]}
-            onValueChange={(v) => v[0] && setLang(v[0] as Lang)}
-            aria-label="Explanation language"
-          >
-            {LANGS.map((l) => (
-              <ToggleGroupItem key={l.value} value={l.value} aria-label={l.label}>
-                {l.label}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
+          <div className="flex items-center gap-2">
+            <ToggleGroup
+              variant="outline"
+              size="sm"
+              spacing={0}
+              value={isTemplate ? [lang] : []}
+              onValueChange={(v) => v[0] && setLang(v[0] as Lang)}
+              aria-label="Explanation language"
+            >
+              {LANGS.map((l) => (
+                <ToggleGroupItem key={l.value} value={l.value} aria-label={l.label}>
+                  {l.label}
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+            {machine.length ? (
+              <Select
+                items={machineItems}
+                value={isTemplate ? null : lang}
+                onValueChange={(v) => v && setLang(v)}
+              >
+                <SelectTrigger size="sm" aria-label="Machine-translated languages">
+                  <SelectValue placeholder="More languages" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectLabel>Machine translated</SelectLabel>
+                    {machineItems.map((l) => (
+                      <SelectItem key={l.value} value={l.value}>
+                        {l.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            ) : null}
+          </div>
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -287,9 +316,20 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
           </div>
         ) : (
           <div lang={e.lang} className="flex flex-col gap-3 text-[0.8125rem] leading-relaxed">
+            {e.translation_withheld ? (
+              <Alert lang="en">
+                <AlertTitle>Translation withheld, showing English</AlertTitle>
+                <AlertDescription>{e.withheld_reason}</AlertDescription>
+              </Alert>
+            ) : null}
             <div className="flex items-center gap-2">
               <span className="text-base font-semibold">{e.title}</span>
               <StatusBadge status={e.severity} />
+              {e.source === "machine_translation" ? (
+                <Badge variant="outline" lang="en">
+                  Machine translated
+                </Badge>
+              ) : null}
             </div>
             <Section heading="What happened">{e.what_happened}</Section>
             <Section heading="What it means">{e.what_it_means}</Section>
@@ -317,6 +357,9 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
             ) : null}
             <Separator />
             <span className="text-[0.625rem] text-muted-foreground">
+              {e.source === "machine_translation"
+                ? "Machine translated from the English template; every identifier and number was checked to be unchanged. "
+                : ""}
               Fields used: <Mono className="text-[0.625rem]">{e.fields_used.join(", ")}</Mono>
             </span>
           </div>

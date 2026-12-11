@@ -1,6 +1,7 @@
 """MCP server (stdio) for operator agents.
 
-Exposes the Fleet queries as four read-only tools. Run with:
+Exposes the Fleet queries as six read-only tools. The operator assistant
+(`assistant.py`) uses the same tools in-process, so both share one definition. Run with:
 
     python -m twinspotter_cloud.mcp_server        # reads TWINSPOTTER_DB
 """
@@ -114,6 +115,20 @@ def build_server(store: Store) -> MCPServer:
             raise ToolError("window_hours must be > 0 and min_homes must be >= 2")
         cs = q.campaigns(window_hours=window_hours, min_homes=min_homes, active_only=active_only)
         return {"window_hours": window_hours, "count": len(cs), "campaigns": cs}
+
+    @mcp.tool()
+    def fleet_readiness(limit: int = 10) -> dict[str, Any]:
+        """WPA3 readiness across the fleet: distribution of home scores (0 to 100), median, security
+        modes, device verdict counts, homes ready for WPA3-only, and the device models that block
+        WPA3-only ranked by the number of homes they block. Call this for fleet-wide migration questions."""
+        return q.readiness(limit=max(0, min(limit, 50)))
+
+    @mcp.tool()
+    def fleet_summary() -> dict[str, Any]:
+        """Headline figures for the whole fleet: fleet clock, homes total and protected, buildings,
+        witnesses online, open incidents by severity and type, active campaigns, median readiness and
+        homes ready for WPA3-only. Call this first for a general 'how is the fleet' question."""
+        return q.summary()
 
     @mcp.tool()
     def home_migration_plan(home_id: str, lang: Lang = "en") -> dict[str, Any]:
