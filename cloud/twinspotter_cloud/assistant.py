@@ -13,6 +13,7 @@ request cap kept in SQLite so a restart does not reset it.
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -108,23 +109,31 @@ class AssistantError(Exception):
 
 
 class RateLimiter:
-    """Sliding one-minute window per client."""
+    """Sliding one-minute window per client. Thread-safe: the sync routes that use it run in a thread pool."""
+
+    MAX_CLIENTS = 10_000
 
     def __init__(self, per_minute: int):
         self.per_minute = per_minute
         self.hits: dict[str, deque[float]] = {}
+        self._lock = threading.Lock()
+        self._next_sweep = float("-inf")
 
     def check(self, key: str, now: float) -> int | None:
         """Record a hit and return None, or return seconds to wait when the client is over the limit."""
-        q = self.hits.setdefault(key, deque())
-        while q and now - q[0] >= 60:
-            q.popleft()
-        if len(q) >= self.per_minute:
-            return max(1, int(60 - (now - q[0])) + 1)
-        q.append(now)
-        if len(self.hits) > 10_000:
-            self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < 60}
-        return None
+        with self._lock:
+            q = self.hits.setdefault(key, deque())
+            while q and now - q[0] >= 60:
+                q.popleft()
+            if len(q) >= self.per_minute:
+                return max(1, int(60 - (now - q[0])) + 1)
+            q.append(now)
+            # forget idle clients; at most every 10 s, so a crowd inside one minute does not make every request
+            # copy the whole table
+            if len(self.hits) > self.MAX_CLIENTS and now >= self._next_sweep:
+                self.hits = {k: v for k, v in self.hits.items() if v and now - v[-1] < 60}
+                self._next_sweep = now + 10.0
+            return None
 
 
 def client_key(headers: dict[str, str], peer: str | None) -> str:
