@@ -126,10 +126,10 @@ def test_replayed_events_go_through_contract_validation(store, events, tmp_path,
     calls = []
     real = store.ingest
 
-    def spy(batch):
+    def spy(batch, **kw):
         batch = list(batch)
         calls.append(len(batch))
-        return real(batch)
+        return real(batch, **kw)
 
     monkeypatch.setattr(store, "ingest", spy)
     r = make(store, events + [bad], tmp_path)
@@ -245,7 +245,8 @@ def test_feed_shape_order_and_kinds(client):
     items = body["items"]
     assert [i["ts"] for i in items] == sorted((i["ts"] for i in items), reverse=True)
     assert [i["kind"] for i in items] == ["warning", "notice", "alarm", None, None]
-    assert set(items[0]) == {"event_id", "home_id", "building_id", "ts", "type", "severity", "kind", "subject_bssid"}
+    assert set(items[0]) == {"event_id", "home_id", "building_id", "ts", "type", "severity", "kind", "subject_bssid",
+                             "received_at", "delivery_lag_s", "delayed"}
     assert items[1]["subject_bssid"] == "00:c0:ca:00:00:09"
     assert items[-1]["type"] == "heartbeat" and items[-1]["subject_bssid"] is None
     assert [i["event_id"] for i in client.get("/v1/feed?limit=2").json()["items"]] == [evs[4]["event_id"], evs[3]["event_id"]]

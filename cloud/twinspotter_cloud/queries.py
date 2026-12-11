@@ -13,6 +13,7 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any
 
+from . import delivery
 from .contract import INCIDENT_TYPES, SEVERITY_RANK, SEVERITIES, format_utc, parse_utc
 from .store import Store
 
@@ -210,7 +211,10 @@ class Queries:
             if kind not in _KIND_SQL:
                 raise ValueError(f"kind must be one of {', '.join(KINDS)}")
             where.append(_KIND_SQL[kind])
-        sql = f"SELECT body, ts FROM events WHERE {' AND '.join(where)} ORDER BY ts_epoch DESC, event_id DESC LIMIT ?"
+        sql = (
+            f"SELECT body, ts, received_at FROM events WHERE {' AND '.join(where)} "
+            "ORDER BY ts_epoch DESC, event_id DESC LIMIT ?"
+        )
         params.append(limit)
         return self._annotate(self.store.query(sql, params))
 
@@ -232,6 +236,7 @@ class Queries:
         allow: dict[tuple[str, str], dict[str, Any]] | None = None
         for ev in rows:
             ev["kind"] = incident_kind(ev)
+            delivery.annotate(ev)  # received_at, delivery_lag_s, delayed (when read with received_at)
             escalated = False
             if ev["kind"] == "notice":
                 if alarms is None:
@@ -598,7 +603,7 @@ class Queries:
         """Newest events first across all types, in a compact form. `kind` as in `incident_kind` for twin
         and downgrade events, None for heartbeats and readiness reports."""
         rows = self.store.query(
-            "SELECT body, ts FROM events ORDER BY ts_epoch DESC, event_id DESC LIMIT ?", (int(limit),)
+            "SELECT body, ts, received_at FROM events ORDER BY ts_epoch DESC, event_id DESC LIMIT ?", (int(limit),)
         )
         return [
             {
@@ -610,6 +615,7 @@ class Queries:
                 "severity": ev["severity"],
                 "kind": incident_kind(ev) if ev["type"] in INCIDENT_TYPES else None,
                 "subject_bssid": ev.get("subject_bssid"),
+                **delivery.lag_fields(ev["ts"], ev["received_at"]),
             }
             for ev in rows
         ]

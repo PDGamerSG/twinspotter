@@ -42,7 +42,8 @@ def seed_file(path: str | Path, db: str | Path, reset: bool = False) -> SeedResu
     try:
         if reset:
             store.reset()
-        r = store.ingest(events)
+        # A file is a backfill: its delivery time is unknown, so each event counts as received at its own ts.
+        r = store.ingest(events, received_at=lambda ev: ev["ts"])
     finally:
         store.close()
     result.accepted, result.duplicates, result.conflicts = r.accepted, r.duplicates, r.conflicts

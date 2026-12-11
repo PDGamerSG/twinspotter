@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from .contract import ContractError, format_utc, parse_utc, validate_event
 
@@ -54,6 +55,12 @@ CREATE TABLE IF NOT EXISTS assistant_usage (
 """
 
 
+log = logging.getLogger("twinspotter.store")
+
+# Called after a commit with the newly accepted events, each with its `received_at` (see Store.add_listener).
+Listener = Callable[[list[dict[str, Any]]], None]
+
+
 def canonical(ev: dict[str, Any]) -> str:
     return json.dumps(ev, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
@@ -81,8 +88,13 @@ class Store:
         self._conn = sqlite3.connect(str(path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.Lock()
+        self._listeners: list[Listener] = []
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
+
+    def add_listener(self, listener: Listener) -> None:
+        """Call `listener` with the events each ingest newly accepts (used by the webhook router)."""
+        self._listeners.append(listener)
 
     def close(self) -> None:
         self._conn.close()
@@ -93,14 +105,23 @@ class Store:
             self._conn.execute("DELETE FROM translations")
             self._conn.commit()
 
-    def ingest(self, events: Iterable[Any]) -> IngestResult:
+    def ingest(
+        self,
+        events: Iterable[Any],
+        *,
+        received_at: Callable[[dict[str, Any]], str] | None = None,
+        notify: bool = True,
+    ) -> IngestResult:
         """Validate and store events. Valid events are kept even when others in the batch are rejected.
 
         Idempotent on event_id: a repeated event_id is counted as a duplicate and the first copy wins.
         A repeated event_id with a different body is reported in `conflicts` and not stored.
+        `received_at` gives the delivery time of an event (UTC ISO 8601) when it is not now: a backfill or the
+        replay's simulated history. `notify` false keeps the batch from the listeners (webhooks).
         """
         result = IngestResult()
         now = format_utc(datetime.now(timezone.utc))
+        fresh: list[dict[str, Any]] = []
         with self._lock:
             cur = self._conn.cursor()
             for index, raw in enumerate(events):
@@ -119,6 +140,7 @@ class Store:
                         result.conflicts.append(ev["event_id"])
                     continue
                 dt = parse_utc(ev["ts"])
+                recv = format_utc(parse_utc(received_at(ev))) if received_at else now
                 cur.execute(
                     "INSERT INTO events VALUES (?,?,?,?,?,?,?,?,?,?)",
                     (
@@ -131,11 +153,18 @@ class Store:
                         ev["severity"],
                         ev.get("attacker_fp"),
                         body,
-                        now,
+                        recv,
                     ),
                 )
                 result.accepted += 1
+                if notify and self._listeners:
+                    fresh.append({**ev, "ts": format_utc(dt), "received_at": recv})
             self._conn.commit()
+        for listener in self._listeners if fresh else ():
+            try:
+                listener(fresh)
+            except Exception:  # noqa: BLE001 - a listener must never fail an ingest
+                log.exception("ingest listener failed")
         return result
 
     # ---- reads -------------------------------------------------------------------------
@@ -148,6 +177,8 @@ class Store:
         for r in rows:
             ev = json.loads(r["body"])
             ev["ts"] = r["ts"]
+            if "received_at" in r.keys():
+                ev["received_at"] = r["received_at"]
             out.append(ev)
         return out
 
