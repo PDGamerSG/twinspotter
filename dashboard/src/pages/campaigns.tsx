@@ -178,7 +178,7 @@ function CampaignCard({ c, highlighted }: { c: Campaign; highlighted: boolean })
         </CardDescription>
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
           {c.buildings.map((b) => (
-            <Badge key={b} variant="outline" className="font-mono">
+            <Badge key={b} variant="outline" className="font-mono" render={<Link to={`/buildings/${encodeURIComponent(b)}`} />}>
               {b}
             </Badge>
           ))}
