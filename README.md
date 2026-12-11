@@ -19,7 +19,7 @@ Each part has its own README with install and run commands.
 
 ## Live demo
 
-https://twinspotter.onrender.com shows the fleet dashboard on simulated data. It is read-only. The free hosting tier sleeps when idle, so the first load can take about 50 seconds.
+https://twinspotter.pallabdas.me shows the fleet dashboard on simulated data. It is read-only. The free hosting tier sleeps when idle, so the first load can take about 50 seconds.
 
 ## Results so far
 
