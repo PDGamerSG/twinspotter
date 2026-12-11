@@ -64,6 +64,22 @@ def test_docs_state_the_tool_count():
     assert f"as {word} read-only tools" in mcp_server.__doc__
 
 
+def test_dashboard_states_the_tool_count():
+    """The dashboard writes the count as a numeral ("12 read-only tools"; the narrow architecture diagram splits it
+    over two lines as "12 read-only" and "tools"). Every place must give the number of tools the server has."""
+    import pathlib
+    import re
+
+    src = pathlib.Path(__file__).resolve().parents[2] / "dashboard" / "src"
+    found = {
+        (str(f.relative_to(src)), int(n))
+        for f in sorted(src.rglob("*.ts*"))
+        for n in re.findall(r"\b(\d+) read-only(?: MCP)?(?: tools\b|\"|\s*$)", f.read_text(encoding="utf-8"), re.M)
+    }
+    assert found, "no tool count found in the dashboard"
+    assert {n for _, n in found} == {len(TOOLS)}, sorted(found)
+
+
 @pytest.mark.anyio
 async def test_home_security_status(client):
     r = await client.call_tool("home_security_status", {"home_id": "home-0042"})

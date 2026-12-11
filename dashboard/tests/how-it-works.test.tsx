@@ -99,6 +99,12 @@ describe("how it works page", () => {
     expect(html).toContain("12 read-only tools")
   })
 
+  it("gives the same MCP tool count in the text and in both diagrams (wide and narrow)", () => {
+    const counts = [...html.matchAll(/(\d+) read-only/g)].map((m) => m[1])
+    expect(counts.length).toBeGreaterThanOrEqual(4)
+    expect(new Set(counts)).toEqual(new Set(["12"]))
+  })
+
   it("links to the report and the fleet", () => {
     expect(html).toContain('href="/benchmark-summary.txt"')
     expect(html).toContain('href="/fleet"')

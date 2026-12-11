@@ -248,3 +248,25 @@ def test_simulated_source_is_labelled(store, fleet):
     assert c.get("/v1/buildings").json()["simulated"] is True
     rows = list(csv.DictReader(io.StringIO(c.get("/v1/reports/weekly?format=csv").text)))
     assert {row["data_source"] for row in rows} == {"simulation"}
+
+
+def test_weekly_report_csv_neutralises_formulas(store, fleet):
+    """Building and home ids come from the gateways and can be any text. A cell starting with =, +, -, @, tab or
+    carriage return is read as a formula by spreadsheet programs, so it is written with a leading apostrophe."""
+    hostile_building = '=HYPERLINK("http://example.invalid","x")'
+    ev = beats("-home-x", hostile_building, 3, online=lambda k: 2 if k <= 3 else 3)  # degraded, like home-c
+    ev += beats("@home-y", "+bldg", 1)
+    assert not store.ingest(ev, received_at=lambda e: e["ts"]).rejected
+    c = TestClient(create_app(store, read_only=False, mcp_http=False))
+    rows = by_id(list(csv.DictReader(io.StringIO(c.get("/v1/reports/weekly?format=csv").text))))
+    assert "'" + hostile_building in rows
+    assert rows["'" + hostile_building]["degraded_home_ids"] == "'-home-x"
+    assert "'+bldg" in rows
+    for row in rows.values():
+        for value in row.values():
+            assert not value or value[0] not in "=+-@\t\r", value
+    # ordinary ids and numbers are untouched
+    assert rows["bldg-01"]["degraded_home_ids"] == "home-c" and rows["bldg-01"]["alarms"] == "3"
+    # JSON keeps the ids as they are
+    body = c.get("/v1/reports/weekly").json()
+    assert hostile_building in {b["building_id"] for b in body["buildings"]}
