@@ -269,6 +269,7 @@ characters and the Tamil one 201.
 | `GET /v1/health` | Liveness, event count and `replay` (true when the service replays simulated events, see below). |
 | `GET /v1/replay` | `{replay: false}`, or the replay's state: `source` (`simulation`), file, speed, period, loop number, start time, events replayed and rejected. |
 | `POST /mcp` | The read-only MCP tools over streamable HTTP (see "Remote MCP"). |
+| `GET /metrics` | Prometheus text format, computed from the store per scrape (see "Prometheus metrics"). |
 
 `TWINSPOTTER_READ_ONLY=1` switches off `POST /v1/events` (403) for a public demo and makes
 triage writes session-scoped (see "Writes on the public demo"). It does not switch off the
@@ -943,6 +944,71 @@ Tests: `test_buildings.py` (two buildings and a stand-alone home: status, alarm 
 tiers installed and online, triage changing the status counts, the roster and its last events, the
 order of sightings across buildings, 404s, the weekly report in JSON and CSV, triage and household
 answers in the report, witness health that got worse, delivery lag, and the simulation label).
+## Prometheus metrics (`GET /metrics`)
+
+`GET /metrics` serves the Prometheus text exposition format 0.0.4 (`text/plain; version=0.0.4;
+charset=utf-8`). Every value is read from the SQLite store when Prometheus scrapes, with the same
+definitions as the API (`Queries.homes`, `Queries.summary`, `health.fleet_health`), so a scrape and
+the dashboard agree. The format is written by hand in `twinspotter_cloud/metrics.py`; there is no
+new dependency. A scrape of the 134-home showcase takes about 0.1 s on a laptop.
+
+Labels come from fixed lists only (event types, severities, statuses, tiers, answers, results). No
+home id, building id, event id, fingerprint or BSSID is ever a label; a test checks this against
+every identifier in the showcase week.
+
+| Metric | Type | Labels | What it is |
+|---|---|---|---|
+| `twinspotter_build_info` | gauge | `version` | Always 1 |
+| `twinspotter_replay_enabled` | gauge | | 1 when the deployment replays simulated events (the public demo) |
+| `twinspotter_events` | gauge | `type`, `severity` | Events stored now. A gauge, not a counter: retention deletes old events |
+| `twinspotter_homes` | gauge | `status` | Homes by status (`ok`, `info`, `notice`, `warning`, `critical`) as on the fleet page |
+| `twinspotter_open_incidents` | gauge | `kind` | Open `alarm`, `warning` and `notice` incidents (last 24 h of the fleet clock, as `/v1/fleet/summary`) |
+| `twinspotter_campaigns_active` | gauge | `confirmed` | Active campaigns, confirmed (an alarm among them) or not |
+| `twinspotter_home_health` | gauge | `status` | Homes `healthy`, `degraded` or `stale` (witness health) |
+| `twinspotter_homes_degraded_reason` | gauge | `reason` | Degraded homes per reason |
+| `twinspotter_witnesses_online`, `twinspotter_witnesses_installed` | gauge | | Witnesses online now (stale homes left out) and installed |
+| `twinspotter_homes_witness_offline` | gauge | | Homes with a witness offline |
+| `twinspotter_homes_by_witness_tier` | gauge | `witness_tier` | Homes per deployment tier by installed witnesses |
+| `twinspotter_tier_reference_alarm_rate` | gauge | `witness_tier` | Simulation, not a fleet measurement: the benchmark's A4 alarm rate per tier |
+| `twinspotter_heartbeat_delivery_ratio` | gauge | | Heartbeats received over expected in the last 24 h |
+| `twinspotter_event_delivery_lag_seconds` | histogram | `le` | Delivery lag (`received_at - ts`) of the events stored now |
+| `twinspotter_events_delayed`, `twinspotter_delivery_delay_threshold_seconds` | gauge | | Events later than the threshold, and the threshold |
+| `twinspotter_triage_outcomes` | gauge | `outcome` | Incidents `acknowledged`, `resolved` or `known_neighbour` |
+| `twinspotter_household_answers` | gauge | `answer` | Household answers `yes_known`, `no_not_ours`, `not_sure` |
+| `twinspotter_webhook_deliveries_total` | counter | `result` | Webhook deliveries `delivered`, `failed` (after every retry) or `dropped` since the process started |
+| `twinspotter_webhook_deliveries_pending`, `twinspotter_webhook_destinations` | gauge | | Deliveries waiting, destinations configured |
+
+Limits: triage outcomes and household answers count the rows stored for every operator; on a
+read-only deployment visitors' actions are kept per browser session in memory and are not counted.
+The webhook counters are in memory and start at zero with the process. The lag histogram is a
+snapshot of the stored events, not a running count, so use it without `rate()`. On the public demo
+every value describes simulated data (`twinspotter_replay_enabled` is 1).
+
+Sample scrape configuration (`prometheus.yml`):
+
+```yaml
+scrape_configs:
+  - job_name: twinspotter-fleet
+    metrics_path: /metrics
+    scrape_interval: 60s
+    static_configs:
+      - targets: ["localhost:8787"]
+```
+
+Two example queries:
+
+```promql
+# share of homes whose witness health is not healthy (alert above, say, 0.05)
+sum(twinspotter_home_health{status!="healthy"}) / sum(twinspotter_home_health)
+
+# 95th percentile delivery lag of the stored events, in seconds (no rate(): a snapshot histogram)
+histogram_quantile(0.95, twinspotter_event_delivery_lag_seconds_bucket)
+```
+
+Tests: `test_metrics.py` (a small parser of the text format; HELP and TYPE before every family;
+fixed label sets; values equal to the database for a seeded fixture of three homes with an alarm, a
+notice, triage, household answers and one late delivery; the histogram buckets; an empty store; the
+showcase replay; no identifier or MAC-like string in any label).
 
 ## Tests
 
