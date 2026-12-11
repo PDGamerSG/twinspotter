@@ -1,17 +1,25 @@
-"""MCP server (stdio) for operator agents.
+"""MCP server for operator agents: stdio, and streamable HTTP at /mcp inside the Fleet API.
 
 Exposes the Fleet queries as six read-only tools. The operator assistant
 (`assistant.py`) uses the same tools in-process, so both share one definition. Run with:
 
-    python -m twinspotter_cloud.mcp_server        # reads TWINSPOTTER_DB
+    python -m twinspotter_cloud.mcp_server        # stdio, reads TWINSPOTTER_DB
+
+The HTTP API mounts the same server at /mcp (stateless streamable HTTP, JSON responses, a per-client
+request limit), see `http_route`.
 """
 
 from __future__ import annotations
 
-from typing import Any, Literal
+import time
+from typing import Any, Callable, Literal
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from . import __version__
 from .config import db_path
@@ -175,6 +183,57 @@ def build_server(store: Store) -> MCPServer:
         return plan
 
     return mcp
+
+
+class RateLimitedASGI:
+    """Wraps an ASGI app with the per-client one-minute limit the operator assistant uses."""
+
+    def __init__(self, app: ASGIApp, per_minute: int, clock: Callable[[], float] = time.monotonic):
+        from .assistant import RateLimiter
+
+        self.app = app
+        self.per_minute = per_minute
+        self.limiter = RateLimiter(per_minute)
+        self.clock = clock
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            from .assistant import client_key
+
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+            client = scope.get("client")
+            wait = self.limiter.check(client_key(headers, client[0] if client else None), self.clock())
+            if wait is not None:
+                body = {
+                    "jsonrpc": "2.0",
+                    "id": None,
+                    "error": {
+                        "code": -32000,
+                        "message": f"Too many requests: at most {self.per_minute} per minute per client. "
+                        f"Retry in {wait} s.",
+                    },
+                }
+                await JSONResponse(body, status_code=429, headers={"Retry-After": str(wait)})(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def http_route(store: Store, per_minute: int = 60, path: str = "/mcp") -> tuple[MCPServer, Route]:
+    """The read-only tools over streamable HTTP, as one route to add to a host app.
+
+    Stateless (no session kept between requests) with JSON responses. DNS-rebinding protection is off:
+    the endpoint is public, read-only and unauthenticated by design. The host app must enter
+    `server.session_manager.run()` in its lifespan (a mounted app's own lifespan never runs).
+    """
+    server = build_server(store)
+    sub = server.streamable_http_app(
+        streamable_http_path=path,
+        stateless_http=True,
+        json_response=True,
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    )
+    inner = next(r for r in sub.routes if isinstance(r, Route) and r.path == path)
+    return server, Route(path, endpoint=RateLimitedASGI(inner.app, per_minute), include_in_schema=False)
 
 
 def main() -> None:

@@ -19,7 +19,9 @@ Each part has its own README with install and run commands.
 
 ## Live demo
 
-https://twinspotter.pallabdas.me shows the fleet dashboard on simulated data. It is read-only. The free hosting tier sleeps when idle, so the first load can take about 50 seconds.
+https://twinspotter.pallabdas.me shows the fleet dashboard on simulated data. It is read-only. It replays a simulated week of 134 homes in 8 buildings and keeps adding simulated events, so a campaign unfolds while you watch. The benchmark report it cites is served at https://twinspotter.pallabdas.me/benchmark-summary.txt.
+
+The live service replays a simulated week of 134 homes in 8 buildings (`bench/results/showcase_events.jsonl`, made by the edge engine on simulator captures; see `bench/results/showcase.md`). On each start it loads the week as history ending at the current time, then keeps replaying it with current timestamps, starting with a campaign that reaches four homes of one building within an hour. None of it is real traffic. The same read-only MCP tools that operator agents use are served at https://twinspotter.pallabdas.me/mcp (see `cloud/README.md`).
 
 ## Results so far
 

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
+import logging
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Callable, Literal
 
@@ -19,9 +23,13 @@ from .config import db_path
 from .contract import ContractError, parse_utc
 from .explain import explain_event
 from .queries import DEFAULT_WINDOW_HOURS, NotFound, Queries
+from .replay import Replay
 from .store import Store
 
 MAX_BATCH = 10_000
+FEED_MAX = 100
+
+log = logging.getLogger("twinspotter.api")
 
 Severity = Literal["info", "warning", "critical"]
 IncidentType = Literal["twin_detected", "downgrade_attempt"]
@@ -46,10 +54,17 @@ def create_app(
     assistant_settings: AssistantSettings | None = None,
     translator: translate.Translator | None = None,
     clock: Callable[[], float] | None = None,
+    replay: Replay | None = None,
+    mcp_http: bool | None = None,
+    mcp_per_minute: int | None = None,
 ) -> FastAPI:
     """Build the API. `read_only` switches off HTTP ingest; `static_dir` serves the built dashboard.
 
     Both default to the environment (TWINSPOTTER_READ_ONLY, TWINSPOTTER_STATIC_DIR).
+    `replay` (or TWINSPOTTER_REPLAY=1) re-seeds the database from a simulated events file on start and
+    keeps ingesting it over wall-clock time. `mcp_http` (default on, TWINSPOTTER_MCP_HTTP) serves the
+    read-only MCP tools at /mcp with `mcp_per_minute` requests per client (TWINSPOTTER_MCP_PER_MINUTE).
+    Replay and MCP start with the app's lifespan.
     The operator assistant is on when `assistant_client` is given or ANTHROPIC_API_KEY is set;
     machine translation is on when `translator` is given or SARVAM_API_KEY is set. Read-only mode
     does not affect either: both only read the event data.
@@ -67,10 +82,42 @@ def create_app(
         assistant = Assistant(store, assistant_client, assistant_settings or AssistantSettings.from_env(), clock)
     if translator is None and config.sarvam_api_key():
         translator = translate.SarvamTranslator(config.sarvam_api_key())
+    if replay is None and config.replay_enabled():
+        replay = Replay.from_env(store)
+    mcp_http = config.mcp_http_enabled() if mcp_http is None else mcp_http
+    mcp_server = mcp_route = None
+    if mcp_http:
+        from .mcp_server import http_route
+
+        per_minute = mcp_per_minute or config.env_int("TWINSPOTTER_MCP_PER_MINUTE", 60, minimum=1)
+        mcp_server, mcp_route = http_route(store, per_minute)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        async with contextlib.AsyncExitStack() as stack:
+            if mcp_server is not None:
+                await stack.enter_async_context(mcp_server.session_manager.run())
+            task = None
+            if replay is not None:
+                r = await asyncio.to_thread(replay.seed)
+                log.warning(
+                    "replay of simulated events from %s: seeded %d events as history, %d rejected; speed %s",
+                    replay.settings.file.name, r.accepted, len(r.rejected), replay.settings.speed,
+                )
+                task = asyncio.create_task(replay.run_forever())
+            try:
+                yield
+            finally:
+                if task is not None:
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
+
     app = FastAPI(
         title="TwinSpotter Fleet API",
         version=__version__,
         description="Joins Wi-Fi radio-security events across homes for ISP operations.",
+        lifespan=lifespan,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -79,10 +126,25 @@ def create_app(
         allow_headers=["*"],
     )
     app.state.store = store
+    app.state.replay = replay
 
     @app.get("/v1/health")
     def health():
-        return {"status": "ok", "events": store.scalar("SELECT COUNT(*) FROM events")}
+        return {"status": "ok", "events": store.count(), "replay": replay is not None}
+
+    @app.get("/v1/replay")
+    def replay_status():
+        """Whether this deployment replays a simulated events file, and how far it has got."""
+        if replay is None:
+            return {"replay": False}
+        return {"replay": True, **replay.status()}
+
+    @app.get("/v1/feed")
+    def feed(limit: int = Query(20, ge=1, le=FEED_MAX)):
+        """Newest events first across all types: event_id, home_id, building_id, ts, type, severity,
+        kind (alarm, warning, notice or info for twin and downgrade events; null otherwise), subject_bssid."""
+        items = q.feed(limit)
+        return {"count": len(items), "items": items}
 
     @app.post("/v1/events")
     async def ingest(request: Request):
@@ -221,6 +283,9 @@ def create_app(
     @app.exception_handler(ContractError)
     async def _contract_error(_: Request, exc: ContractError):
         return JSONResponse({"detail": exc.errors}, status_code=422)
+
+    if mcp_route is not None:
+        app.router.routes.append(mcp_route)
 
     if static_dir is not None:
         _mount_site(app, Path(static_dir).resolve())

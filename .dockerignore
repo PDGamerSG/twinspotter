@@ -16,3 +16,5 @@ bench/*
 !bench/results
 bench/results/*
 !bench/results/demo_events.jsonl
+!bench/results/showcase_events.jsonl
+!bench/results/summary.md
