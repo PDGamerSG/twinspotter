@@ -36,6 +36,17 @@ CREATE TABLE IF NOT EXISTS translations (
     created_at       TEXT NOT NULL,
     PRIMARY KEY (event_id, lang, template_version)
 );
+CREATE TABLE IF NOT EXISTS triage (
+    event_id      TEXT PRIMARY KEY,
+    home_id       TEXT NOT NULL,
+    subject_bssid TEXT,
+    kind          TEXT NOT NULL,
+    state         TEXT NOT NULL,
+    note          TEXT,
+    actor         TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS triage_home ON triage(home_id);
 CREATE TABLE IF NOT EXISTS assistant_usage (
     day      TEXT PRIMARY KEY,
     requests INTEGER NOT NULL
@@ -207,6 +218,28 @@ class Store:
                 (event_id, lang, version, json.dumps(body, ensure_ascii=False),
                  format_utc(datetime.now(timezone.utc))),
             )
+            self._conn.commit()
+
+    # ---- operator triage (not contract events; see triage.py) ---------------------------
+
+    TRIAGE_COLUMNS = ("event_id", "home_id", "subject_bssid", "kind", "state", "note", "actor", "updated_at")
+
+    def triage_rows(self, home_id: str | None = None) -> list[dict[str, Any]]:
+        if home_id is None:
+            return self.rows("SELECT * FROM triage ORDER BY updated_at, event_id")
+        return self.rows("SELECT * FROM triage WHERE home_id = ? ORDER BY updated_at, event_id", (home_id,))
+
+    def put_triage(self, row: dict[str, Any]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO triage VALUES (?,?,?,?,?,?,?,?)",
+                tuple(row.get(c) for c in self.TRIAGE_COLUMNS),
+            )
+            self._conn.commit()
+
+    def delete_triage(self, event_id: str) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM triage WHERE event_id = ?", (event_id,))
             self._conn.commit()
 
     # ---- assistant daily cap -----------------------------------------------------------

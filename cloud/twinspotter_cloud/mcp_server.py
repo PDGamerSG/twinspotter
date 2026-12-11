@@ -1,6 +1,7 @@
 """MCP server for operator agents: stdio, and streamable HTTP at /mcp inside the Fleet API.
 
-Exposes the Fleet queries as six read-only tools. The operator assistant
+Exposes the Fleet queries as six read-only tools (incident triage state and each home's allowlist are
+read here too; triage is written only through the HTTP API). The operator assistant
 (`assistant.py`) uses the same tools in-process, so both share one definition. Run with:
 
     python -m twinspotter_cloud.mcp_server        # stdio, reads TWINSPOTTER_DB
@@ -48,7 +49,10 @@ INSTRUCTIONS = (
     "attempts) and WPA3 readiness for the homes of one ISP. Times are UTC. 'Open' incidents and 'active' "
     "campaigns are counted against the fleet clock (newest event received). Each incident has a kind: "
     "'alarm' (critical, evidence of an attack), 'warning', or 'notice' (a new network with the home's name "
-    "and no sign of harm: a question to confirm, not an attack). Data from the demo comes from simulation."
+    "and no sign of harm: a question to confirm, not an attack). Each incident also has an operator triage "
+    "state: 'open', 'acknowledged' (still open, someone is on it), 'resolved' or 'known_neighbour' (a notice "
+    "confirmed as a neighbour's network; its BSSID is on the home's allowlist, which is pushed back to the "
+    "gateway). These tools only read; triage is done in the dashboard. Data from the demo comes from simulation."
 )
 
 
@@ -61,7 +65,9 @@ def build_server(store: Store) -> MCPServer:
         """Security status of one home: status (ok, info, notice, warning, critical) and what it means,
         open incidents (alarms and warnings) and open notices (same-name networks to confirm, not
         attacks), the latest incident with its kind, evidence and a plain-language explanation (en, hi
-        or ta), WPA3 readiness score, witnesses online and the campaigns the home is part of."""
+        or ta) and triage state, WPA3 readiness score, witnesses online, the campaigns the home is part of
+        and the home's allowlist (`known_neighbours`: BSSIDs confirmed as neighbours, which the gateway
+        does not raise notices for)."""
         try:
             d = q.home(home_id)
         except NotFound:
@@ -83,6 +89,8 @@ def build_server(store: Store) -> MCPServer:
             "blocking_devices": d["blocking_devices"],
             "witnesses_online": d["witnesses_online"],
             "campaign_ids": d["campaign_ids"],
+            "open_acknowledged": d["open_acknowledged"],
+            "allowlist": d["allowlist"],
             "latest_incident": None
             if latest is None
             else {
@@ -92,6 +100,8 @@ def build_server(store: Store) -> MCPServer:
                 "severity": latest["severity"],
                 "kind": latest["kind"],
                 "escalated": latest["escalated"],
+                "state": latest["state"],
+                "triage": latest["triage"],
                 "subject_bssid": latest["subject_bssid"],
                 "bssid_cloned": latest["bssid_cloned"],
                 "score": latest["score"],
@@ -120,7 +130,9 @@ def build_server(store: Store) -> MCPServer:
         home, building, type, exact or minimum severity, attacker fingerprint, a UTC time range
         (ISO 8601, for example 2026-12-11T10:00:00Z) and kind: 'alarm' (critical), 'warning', or
         'notice' (a new same-name network to confirm, not an attack). A notice with `escalated` true
-        was followed by an alarm from the same BSSID in that home."""
+        was followed by an alarm from the same BSSID in that home. Each incident has a triage `state`
+        (open, acknowledged, resolved, known_neighbour) and `triage` (note, actor, time; `suppressed` true
+        for a notice from a BSSID already on the home's allowlist)."""
         try:
             rows = q.incidents(
                 home_id=home_id,

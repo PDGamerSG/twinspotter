@@ -25,6 +25,8 @@ CAP_NAMES = ["pmf_capable", "pmf_required", "sae", "sae_ext_key", "h2e", "gcmp25
 KINDS = ("alarm", "warning", "notice", "info")
 # Home status order: a notice (a same-name network to confirm) ranks below a real warning.
 STATUS_RANK = {"ok": 0, "info": 1, "notice": 2, "warning": 3, "critical": 4}
+# Triage states that close a notice. An acknowledged incident stays open; a resolved one is closed.
+CLOSED_NOTICE_STATES = ("known_neighbour", "resolved")
 
 
 class NotFound(KeyError):
@@ -80,8 +82,74 @@ def _blocking(report: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 class Queries:
-    def __init__(self, store: Store):
+    def __init__(self, store: Store, overlay: dict[str, dict[str, Any]] | None = None, overlay_scope: str = "session"):
+        """`overlay`: triage rows by event_id that take precedence over the stored ones (a browser session's
+        rows on a read-only deployment). A row with state `open` in the overlay hides a stored row."""
         self.store = store
+        self.overlay = overlay or {}
+        self.overlay_scope = overlay_scope
+
+    # ---- triage ------------------------------------------------------------------------
+
+    def triage_rows(self) -> dict[str, dict[str, Any]]:
+        """Triage rows in effect by event_id, each with `scope` (`global` or the overlay's scope)."""
+        rows = {r["event_id"]: {**r, "scope": "global"} for r in self.store.triage_rows()}
+        for eid, r in self.overlay.items():
+            rows[eid] = {**r, "scope": self.overlay_scope}
+        return {eid: r for eid, r in rows.items() if r["state"] != "open"}
+
+    def _allowlist_index(
+        self, rows: dict[str, dict[str, Any]], alarms: dict[tuple[str, str], float]
+    ) -> dict[tuple[str, str], dict[str, Any]]:
+        """Allowlisted (home, BSSID) pairs that no alarm has revoked: the newest known_neighbour row of each."""
+        out: dict[tuple[str, str], dict[str, Any]] = {}
+        for r in sorted(rows.values(), key=lambda r: (r["updated_at"], r["event_id"])):
+            if r["state"] == "known_neighbour" and r.get("subject_bssid"):
+                key = (r["home_id"], r["subject_bssid"].lower())
+                if key not in alarms:
+                    out[key] = r
+        return out
+
+    def allowlist(self, home_id: str) -> dict[str, Any]:
+        """The home's allowlist in the shape of the edge home configuration (`known_neighbours`, lower-case
+        BSSIDs), with one entry of metadata per BSSID. An alarm from an allowlisted BSSID in the home revokes
+        its entry: the BSSID leaves `known_neighbours` (an alarm overrides the allowlist)."""
+        rows = [r for r in self.triage_rows().values() if r["home_id"] == home_id and r["state"] == "known_neighbour"]
+        if not rows and not self.store.scalar("SELECT 1 FROM events WHERE home_id = ? LIMIT 1", (home_id,)):
+            raise NotFound(home_id)
+        revoking = {
+            (r["bssid"] or "").lower(): r["event_id"]
+            for r in self.store.rows(
+                "SELECT event_id, json_extract(body, '$.subject_bssid') AS bssid FROM events "
+                "WHERE home_id = ? AND type IN (?, ?) AND severity = 'critical' ORDER BY ts_epoch, event_id",
+                (home_id, *INCIDENT_TYPES),
+            )
+        }
+        entries: dict[str, dict[str, Any]] = {}
+        for r in sorted(rows, key=lambda r: (r["updated_at"], r["event_id"])):
+            bssid = (r.get("subject_bssid") or "").lower()
+            if not bssid:
+                continue
+            first = entries.get(bssid)
+            entries[bssid] = {
+                "bssid": bssid,
+                "event_id": r["event_id"],
+                "note": r.get("note"),
+                "actor": r["actor"],
+                "added_at": first["added_at"] if first else r["updated_at"],
+                "updated_at": r["updated_at"],
+                "scope": r["scope"],
+                "revoked": bssid in revoking,
+                "revoked_by": revoking.get(bssid),
+            }
+        listed = sorted(b for b, e in entries.items() if not e["revoked"])
+        return {
+            "home_id": home_id,
+            "known_neighbours": listed,
+            "version": hashlib.sha1(",".join(listed).encode()).hexdigest()[:12],
+            "updated_at": max((e["updated_at"] for e in entries.values()), default=None),
+            "entries": sorted(entries.values(), key=lambda e: (e["added_at"], e["bssid"])),
+        }
 
     # ---- clock -------------------------------------------------------------------------
 
@@ -156,7 +224,12 @@ class Queries:
         return {(r["home_id"], (r["bssid"] or "").lower()): r["last"] for r in rows}
 
     def _annotate(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Add `kind`, `escalated`, triage `state` (open, acknowledged, resolved, known_neighbour) and `triage`
+        (the operator action, or None). A notice from a BSSID on the home's allowlist is `known_neighbour`
+        with `triage.suppressed` true, unless its BSSID has raised an alarm in that home."""
         alarms: dict[tuple[str, str], float] | None = None
+        tri = self.triage_rows()
+        allow: dict[tuple[str, str], dict[str, Any]] | None = None
         for ev in rows:
             ev["kind"] = incident_kind(ev)
             escalated = False
@@ -166,6 +239,30 @@ class Queries:
                 last = alarms.get((ev["home_id"], ev["subject_bssid"].lower()))
                 escalated = last is not None and last >= _epoch(ev["ts"])
             ev["escalated"] = escalated
+            row = tri.get(ev["event_id"])
+            if row is not None:
+                ev["state"] = row["state"]
+                ev["triage"] = {k: row.get(k) for k in ("state", "note", "actor", "updated_at", "scope")} | {
+                    "suppressed": False,
+                    "allowlisted_by": None,
+                }
+                continue
+            ev["state"], ev["triage"] = "open", None
+            if ev["kind"] == "notice" and tri:
+                if allow is None:
+                    allow = self._allowlist_index(tri, alarms or {})
+                entry = allow.get((ev["home_id"], ev["subject_bssid"].lower()))
+                if entry is not None:
+                    ev["state"] = "known_neighbour"
+                    ev["triage"] = {
+                        "state": "known_neighbour",
+                        "note": entry.get("note"),
+                        "actor": entry["actor"],
+                        "updated_at": entry["updated_at"],
+                        "scope": entry["scope"],
+                        "suppressed": True,
+                        "allowlisted_by": entry["event_id"],
+                    }
         return rows
 
     # ---- campaigns ---------------------------------------------------------------------
@@ -395,8 +492,11 @@ class Queries:
             hid = row["home_id"]
             inc = by_home.get(hid, [])
             recent = [e for e in inc if _epoch(e["ts"]) >= open_since]
-            open_inc = [e for e in recent if e["kind"] != "notice"]
-            open_notices = [e for e in recent if e["kind"] == "notice" and not e["escalated"]]
+            open_inc = [e for e in recent if e["kind"] != "notice" and e["state"] != "resolved"]
+            open_notices = [
+                e for e in recent
+                if e["kind"] == "notice" and not e["escalated"] and e["state"] not in CLOSED_NOTICE_STATES
+            ]
             status = _max_sev([e["severity"] for e in open_inc]) or "ok"
             if open_notices and STATUS_RANK[status] < STATUS_RANK["notice"]:
                 status = "notice"
@@ -413,6 +513,7 @@ class Queries:
                     "incident_count": len(inc),
                     "open_incidents": len(open_inc),
                     "open_notices": len(open_notices),
+                    "open_acknowledged": sum(1 for e in open_inc + open_notices if e["state"] == "acknowledged"),
                     "notice_count": sum(1 for e in inc if e["kind"] == "notice"),
                     "notice_in_confirmed_campaign": hid in notice_in_confirmed,
                     "last_incident": inc[0]["ts"] if inc else None,
@@ -453,6 +554,7 @@ class Queries:
                 for b in beats
             ],
             "incidents": incidents,
+            "allowlist": self.allowlist(home_id),
             "witnesses_seen": witnesses,
             "witnesses_total": max((e["witnesses_total"] for e in incidents), default=None),
         }
@@ -463,7 +565,7 @@ class Queries:
         homes = self.homes(now=now)
         open_since = self._open_since(now)
         recent = [e for e in self.incidents(limit=1_000_000) if _epoch(e["ts"]) >= open_since]
-        open_inc = [e for e in recent if e["kind"] != "notice"]
+        open_inc = [e for e in recent if e["kind"] != "notice" and e["state"] != "resolved"]
         camps = self.campaigns(now=now)
         rd = self.readiness(limit=0)
         return {
@@ -480,6 +582,7 @@ class Queries:
             "homes_with_open_incidents": len({e["home_id"] for e in open_inc}),
             "open_by_type": {t: sum(1 for e in open_inc if e["type"] == t) for t in INCIDENT_TYPES},
             "open_notices": sum(h["open_notices"] for h in homes),
+            "open_acknowledged": sum(h["open_acknowledged"] for h in homes),
             "homes_to_confirm": sum(1 for h in homes if h["open_notices"]),
             "campaigns_total": len(camps),
             "active_campaigns": sum(1 for c in camps if c["active"] and c["confirmed"]),

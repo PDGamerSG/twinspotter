@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import time
+from datetime import datetime, timezone
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -18,11 +19,12 @@ from fastapi.responses import FileResponse, JSONResponse
 from . import __version__
 from . import config
 from . import translate
-from .assistant import Assistant, AssistantError, AssistantSettings, client_key
+from .assistant import Assistant, AssistantError, AssistantSettings, RateLimiter, client_key
 from .config import db_path
-from .contract import ContractError, parse_utc
+from .contract import INCIDENT_TYPES, ContractError, format_utc, parse_utc
 from .explain import explain_event
-from .queries import DEFAULT_WINDOW_HOURS, NotFound, Queries
+from .queries import DEFAULT_WINDOW_HOURS, NotFound, Queries, incident_kind
+from .triage import SESSION_HEADER, SessionTriage, TriageError, new_session_id, parse_body, valid_session_id
 from .replay import Replay
 from .store import Store
 
@@ -57,6 +59,8 @@ def create_app(
     replay: Replay | None = None,
     mcp_http: bool | None = None,
     mcp_per_minute: int | None = None,
+    triage_per_minute: int | None = None,
+    triage_sessions: SessionTriage | None = None,
 ) -> FastAPI:
     """Build the API. `read_only` switches off HTTP ingest; `static_dir` serves the built dashboard.
 
@@ -65,6 +69,9 @@ def create_app(
     keeps ingesting it over wall-clock time. `mcp_http` (default on, TWINSPOTTER_MCP_HTTP) serves the
     read-only MCP tools at /mcp with `mcp_per_minute` requests per client (TWINSPOTTER_MCP_PER_MINUTE).
     Replay and MCP start with the app's lifespan.
+    Triage writes (`POST /v1/incidents/{id}/triage`) are stored for everyone, or, when read-only, only for the
+    browser session that sent them (`triage_sessions`, header X-TwinSpotter-Session); `triage_per_minute`
+    writes per client (TWINSPOTTER_TRIAGE_PER_MINUTE).
     The operator assistant is on when `assistant_client` is given or ANTHROPIC_API_KEY is set;
     machine translation is on when `translator` is given or SARVAM_API_KEY is set. Read-only mode
     does not affect either: both only read the event data.
@@ -85,6 +92,25 @@ def create_app(
     if replay is None and config.replay_enabled():
         replay = Replay.from_env(store)
     mcp_http = config.mcp_http_enabled() if mcp_http is None else mcp_http
+    session_triage = read_only
+    sessions = triage_sessions or SessionTriage(
+        ttl_s=config.env_float("TWINSPOTTER_TRIAGE_SESSION_TTL_S", 3600.0, minimum=60.0),
+        max_sessions=config.env_int("TWINSPOTTER_TRIAGE_MAX_SESSIONS", 500, minimum=1),
+        max_actions=config.env_int("TWINSPOTTER_TRIAGE_MAX_ACTIONS", 200, minimum=1),
+    )
+    triage_limit = triage_per_minute or config.env_int("TWINSPOTTER_TRIAGE_PER_MINUTE", 30, minimum=1)
+    triage_limiter = RateLimiter(triage_limit)
+
+    def session_of(request: Request) -> str | None:
+        sid = request.headers.get(SESSION_HEADER)
+        return sid if valid_session_id(sid) else None
+
+    def queries_for(request: Request) -> Queries:
+        """Queries as this request sees them: with its browser session's triage rows on a read-only deployment."""
+        if not session_triage:
+            return q
+        sid = session_of(request)
+        return Queries(store, overlay=sessions.rows(sid)) if sid else q
     mcp_server = mcp_route = None
     if mcp_http:
         from .mcp_server import http_route
@@ -123,10 +149,20 @@ def create_app(
         CORSMiddleware,
         allow_origins=["http://localhost:5273", "http://127.0.0.1:5273"],
         allow_methods=["GET", "POST"],
+        expose_headers=[SESSION_HEADER],
         allow_headers=["*"],
     )
     app.state.store = store
     app.state.replay = replay
+    app.state.triage_sessions = sessions
+
+    @app.middleware("http")
+    async def _vary_on_session(request: Request, call_next):
+        response = await call_next(request)
+        if session_triage and request.url.path.startswith("/v1/"):
+            response.headers["Vary"] = SESSION_HEADER
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/v1/health")
     def health():
@@ -166,25 +202,138 @@ def create_app(
         return store.ingest(body).as_dict()
 
     @app.get("/v1/fleet/summary")
-    def fleet_summary(now: str | None = None):
+    def fleet_summary(request: Request, now: str | None = None):
         _check_ts("now", now)
-        return q.summary(now=now)
+        return queries_for(request).summary(now=now)
 
     @app.get("/v1/homes")
-    def homes(now: str | None = None):
+    def homes(request: Request, now: str | None = None):
         _check_ts("now", now)
-        return {"homes": q.homes(now=now)}
+        return {"homes": queries_for(request).homes(now=now)}
 
     @app.get("/v1/homes/{home_id}")
-    def home(home_id: str, now: str | None = None):
+    def home(request: Request, home_id: str, now: str | None = None):
         _check_ts("now", now)
         try:
-            return q.home(home_id, now=now)
+            return queries_for(request).home(home_id, now=now)
         except NotFound:
             raise HTTPException(404, f"unknown home {home_id}") from None
 
+    @app.get("/v1/homes/{home_id}/allowlist")
+    def allowlist(request: Request, home_id: str):
+        """The home's allowlist: `known_neighbours` is the key the edge home configuration reads (lower-case
+        BSSIDs a gateway must not raise notices for), with `version`, `updated_at` and one entry of metadata
+        per BSSID (who, when, note, the notice it came from, whether an alarm revoked it). This is what a
+        controller would push back to the gateway."""
+        try:
+            a = queries_for(request).allowlist(home_id)
+        except NotFound:
+            raise HTTPException(404, f"unknown home {home_id}") from None
+        return {**a, **_scope()}
+
+    def _scope() -> dict[str, Any]:
+        return {"scope": "session" if session_triage else "global", "session_scoped": session_triage}
+
+    @app.get("/v1/triage")
+    def triage_status(request: Request):
+        """How triage writes are kept here (`global`, or `session` on a read-only deployment) and the
+        actions in effect for this caller, newest first."""
+        qq = queries_for(request)
+        actions = sorted(qq.triage_rows().values(), key=lambda r: (r["updated_at"], r["event_id"]), reverse=True)
+        return {
+            "mode": "session" if session_triage else "global",
+            "session_scoped": session_triage,
+            "session_header": SESSION_HEADER,
+            "session_ttl_s": sessions.ttl_s if session_triage else None,
+            "writes_per_minute": triage_limit,
+            "states": ["open", "acknowledged", "resolved", "known_neighbour"],
+            "actions": actions[:200],
+        }
+
+    @app.post("/v1/incidents/{event_id}/triage")
+    async def triage_incident(request: Request, event_id: str):
+        """Triage one incident. Body `{state, note?}`: `acknowledged`, `resolved`, `known_neighbour` (notices
+        only; adds the BSSID to the home's allowlist) or `open` (reopen, undo). On a read-only deployment the
+        action is kept only for the caller's browser session (header X-TwinSpotter-Session; a new session id
+        is issued when none is sent). Rate-limited per client."""
+        peer = request.client.host if request.client else None
+        wait = triage_limiter.check(client_key(dict(request.headers), peer), time.monotonic())
+        if wait is not None:
+            return JSONResponse(
+                {"detail": f"at most {triage_limit} triage actions per minute per client; retry in {wait} s"},
+                status_code=429, headers={"Retry-After": str(wait)},
+            )
+        try:
+            body = json.loads(await request.body() or b"null")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            body = None
+        try:
+            state, note = parse_body(body)
+            ev = store.get(event_id)
+            if ev is None:
+                raise TriageError(404, f"unknown event {event_id}")
+            if ev["type"] not in INCIDENT_TYPES:
+                raise TriageError(422, "only twin_detected and downgrade_attempt events can be triaged")
+            kind = incident_kind(ev)
+            bssid = (ev.get("subject_bssid") or "").lower()
+            if state == "known_neighbour":
+                if kind != "notice":
+                    raise TriageError(422, f"only a notice can be marked known_neighbour; this event is a {kind}")
+                if q._alarm_index().get((ev["home_id"], bssid)) is not None:
+                    raise TriageError(
+                        422, "this BSSID raised an alarm in this home; an alarm overrides the allowlist"
+                    )
+        except TriageError as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
+        row = {
+            "event_id": event_id,
+            "home_id": ev["home_id"],
+            "subject_bssid": bssid or None,
+            "kind": kind,
+            "state": state,
+            "note": note,
+            "actor": "demo visitor" if session_triage else "operator",
+            "updated_at": format_utc(datetime.now(timezone.utc)),
+        }
+        headers: dict[str, str] = {}
+        sid = None
+        if session_triage:
+            sid = session_of(request) or new_session_id()
+            headers[SESSION_HEADER] = sid
+            try:
+                sessions.put(sid, row)
+            except OverflowError as exc:
+                return JSONResponse({"detail": str(exc)}, status_code=429, headers=headers)
+            qq = Queries(store, overlay=sessions.rows(sid))
+            message = (
+                "Saved for this browser session only: this demo is read-only, so other visitors do not see "
+                f"your triage. It expires {int(sessions.ttl_s // 60)} minutes after your last visit."
+            )
+        else:
+            if state == "open":
+                store.delete_triage(event_id)
+            else:
+                store.put_triage(row)
+            qq = q
+            message = "Saved for every operator."
+        detail = qq.home(ev["home_id"])
+        incident = next((e for e in detail["incidents"] if e["event_id"] == event_id), None)
+        out = {
+            **{k: row[k] for k in ("event_id", "home_id", "kind", "state", "note", "actor", "updated_at")},
+            **_scope(),
+            "message": message,
+            "incident": incident,
+            "home": {k: detail[k] for k in ("status", "open_incidents", "open_notices", "open_acknowledged")},
+            "allowlist": detail["allowlist"],
+        }
+        if sid is not None:
+            out["session_id"] = sid
+        return JSONResponse(out, headers=headers)
+
     @app.get("/v1/incidents")
     def incidents(
+        request: Request,
         home_id: str | None = None,
         building_id: str | None = None,
         type: IncidentType | None = None,
@@ -200,7 +349,7 @@ def create_app(
         `alarm` (critical), `warning`, `notice` (a same-name network to confirm) or `info`."""
         _check_ts("since", since)
         _check_ts("until", until)
-        rows = q.incidents(
+        rows = queries_for(request).incidents(
             home_id=home_id,
             building_id=building_id,
             type=type,
