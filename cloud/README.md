@@ -15,7 +15,7 @@ shared one at `twinspotter/.venv` (Python 3.13).
 ## Install
 
 ```bash
-cd "/Users/admin/Data/Hackathon Project/Nokia Ideathon/twinspotter"
+cd twinspotter   # the repository root
 test -d .venv || uv venv
 uv pip install --python .venv/bin/python -e "./cloud[test]"
 cd cloud
@@ -565,9 +565,9 @@ Client configuration (any MCP host that launches stdio servers):
 {
   "mcpServers": {
     "twinspotter-fleet": {
-      "command": "/Users/admin/Data/Hackathon Project/Nokia Ideathon/twinspotter/.venv/bin/python",
+      "command": "/path/to/twinspotter/.venv/bin/python",
       "args": ["-m", "twinspotter_cloud.mcp_server"],
-      "env": { "TWINSPOTTER_DB": "/Users/admin/Data/Hackathon Project/Nokia Ideathon/twinspotter/cloud/data/fleet.db" }
+      "env": { "TWINSPOTTER_DB": "/path/to/twinspotter/cloud/data/fleet.db" }
     }
   }
 }

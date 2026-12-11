@@ -17,3 +17,6 @@ build/
 
 # Generated local data
 cloud/data/
+
+# The example environment is documentation and is committed
+!.env.example

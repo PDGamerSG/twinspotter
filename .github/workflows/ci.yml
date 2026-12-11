@@ -46,6 +46,9 @@ jobs:
       - name: Install
         working-directory: dashboard
         run: pnpm install --frozen-lockfile
+      - name: Lint
+        working-directory: dashboard
+        run: pnpm lint
       - name: Build
         working-directory: dashboard
         run: pnpm build
@@ -53,9 +56,32 @@ jobs:
         working-directory: dashboard
         run: pnpm test
 
+  docker:
+    name: docker (image builds and serves /v1/health)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t twinspotter:ci .
+      - name: Run with the example environment and check /v1/health
+        run: |
+          docker run -d --name twinspotter --env-file .env.example -p 8787:8787 twinspotter:ci
+          for _ in $(seq 1 60); do
+            if curl -sf http://localhost:8787/v1/health; then
+              echo
+              curl -sf -o /dev/null http://localhost:8787/
+              echo "dashboard served at /"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs twinspotter
+          exit 1
+
   gate:
     if: always()
-    needs: [edge, cloud, dashboard]
+    needs: [edge, cloud, dashboard, docker]
     runs-on: ubuntu-latest
     steps:
       - name: All jobs passed
