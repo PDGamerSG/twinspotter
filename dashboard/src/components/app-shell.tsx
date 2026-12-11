@@ -3,6 +3,7 @@ import { Link, Outlet, useLocation } from "react-router"
 
 import { AssistantPanel } from "@/components/assistant-panel"
 import { Brand } from "@/components/brand"
+import { CommandMenu } from "@/components/command-menu"
 import { LiveDataProvider, LiveIndicator } from "@/components/live"
 import { useApi, type AssistantStatus, type FleetSummary } from "@/lib/api"
 import { fmtTime } from "@/lib/format"
@@ -79,6 +80,7 @@ export function AppShell() {
                 <Nav />
               </div>
               <div className="ml-auto flex items-center gap-2">
+                <CommandMenu pages={NAV} />
                 <LiveIndicator className="hidden sm:inline-flex" />
                 <span
                   className="inline-flex h-7 items-center rounded-full border border-dashed border-foreground/30 px-3 text-[12px] font-medium whitespace-nowrap"
