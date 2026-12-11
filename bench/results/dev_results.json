@@ -1,0 +1,2206 @@
+{
+ "label": "Simulation results on development seeds only (used for tuning).",
+ "frozen": {
+  "frozen_at": "2026-12-11T09:42:59Z",
+  "dev_seeds": [
+   0,
+   39
+  ],
+  "eval_seeds": null,
+  "objective": "maximise mean development alarm detection over attack scenarios A1-A8 and the three deployments, subject to at most 1 false alarm per simulated day per deployment on the development benign runs (notices are reported but do not count against the budget); among tied points, the centre of the tied plateau in each dimension",
+  "grid": {
+   "theta": [
+    0.5,
+    0.55,
+    0.6,
+    0.65,
+    0.7,
+    0.75,
+    0.8,
+    0.85,
+    0.9,
+    0.95
+   ],
+   "theta_alarm": [
+    0.5,
+    0.55,
+    0.6,
+    0.65,
+    0.7,
+    0.75,
+    0.8,
+    0.85,
+    0.9,
+    0.95
+   ],
+   "theta_downgrade": [
+    0.5,
+    0.55,
+    0.6,
+    0.65,
+    0.7,
+    0.75,
+    0.8,
+    0.85,
+    0.9,
+    0.95
+   ],
+   "imp_rssi_min": [
+    -82.0,
+    -79.0,
+    -76.0,
+    -73.0,
+    -70.0,
+    -67.0,
+    -64.0,
+    -61.0
+   ]
+  },
+  "tuned": {
+   "theta": 0.6,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.8,
+   "imp_rssi_min": -73.0
+  },
+  "dev_result": {
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   }
+  },
+  "params": {
+   "tick_s": 1.0,
+   "window_s": 20.0,
+   "gap_reset_s": 2.0,
+   "shift_window_s": 15.0,
+   "shift_min_frames": 10,
+   "shift_max_inlier_frac": 0.05,
+   "late_learn_frames": 50,
+   "self_min_frames": 2,
+   "w_self": 0.95,
+   "seq_slack": 16,
+   "seq_min_anomalies": 2,
+   "seq_full": 6,
+   "w_seq": 0.5,
+   "clk_floor_us": 8.0,
+   "clk_k": 6.0,
+   "clk_alpha": 0.05,
+   "clk_min_out": 3,
+   "clk_min_in": 3,
+   "clk_min_alt": 3,
+   "clk_full": 8,
+   "w_skew": 0.5,
+   "ie_min_out": 2,
+   "ie_min_in": 2,
+   "ie_min_alt": 2,
+   "w_ie": 0.4,
+   "rssi_delta_db": 6.0,
+   "rssi_k": 3.5,
+   "rssi_sigma_floor_db": 1.5,
+   "rssi_alpha": 0.01,
+   "rssi_min_out": 4,
+   "rssi_min_in": 4,
+   "rssi_min_alt": 6,
+   "rssi_side_frac": 0.8,
+   "rssi_min_isolated": 0.5,
+   "rssi_nb_frac": 0.5,
+   "rssi_full": 10,
+   "w_rssi": 0.5,
+   "vec_sigma_floor_db": 2.0,
+   "vec_z2_per_dim": 8.0,
+   "vec_min_out": 4,
+   "vec_min_in": 4,
+   "vec_min_alt": 4,
+   "vec_full": 10,
+   "w_vec": 0.6,
+   "imp_min_frames": 5,
+   "imp_floor_dbm": -88.0,
+   "copy_min": 0.6,
+   "w_copy": 0.5,
+   "nb_min_frames": 10,
+   "prox_margin_db": 3.0,
+   "w_prox": 0.4,
+   "notice_rssi_min": -80.0,
+   "w_new": 0.6,
+   "w_deauth": 0.9,
+   "deauth_min_frames": 1,
+   "w_capture": 0.6,
+   "w_capture_deauth": 0.9,
+   "capture_confirm_s": 15.0,
+   "deauth_link_s": 10.0,
+   "foreign_active_s": 60.0,
+   "rsn_min_frames": 2,
+   "w_rsn": 0.7,
+   "w_client": 0.5,
+   "theta": 0.6,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.8,
+   "imp_rssi_min": -73.0,
+   "crit_score": 0.9,
+   "evidence_window_s": 30.0,
+   "incident_quiet_s": 300.0,
+   "heartbeat_s": 3600.0
+  },
+  "sensitive_point": {
+   "rule": "same objective with at most 5 false alarms per simulated day per deployment on development benign runs",
+   "tuned": {
+    "theta": 0.6,
+    "theta_alarm": 0.55,
+    "theta_downgrade": 0.8,
+    "imp_rssi_min": -82.0
+   },
+   "dev_result": {
+    "mean_detection": 0.7802083333333334,
+    "detection": {
+     "A1|gw": 0.35,
+     "A2|gw": 0.975,
+     "A3|gw": 0.95,
+     "A4|gw": 0.85,
+     "A5|gw": 0.45,
+     "A6|gw": 0.925,
+     "A7|gw": 0.925,
+     "A8|gw": 0.475,
+     "A1|gw+1": 0.475,
+     "A2|gw+1": 1.0,
+     "A3|gw+1": 0.975,
+     "A4|gw+1": 0.975,
+     "A5|gw+1": 0.475,
+     "A6|gw+1": 1.0,
+     "A7|gw+1": 1.0,
+     "A8|gw+1": 0.5,
+     "A1|gw+2": 0.475,
+     "A2|gw+2": 1.0,
+     "A3|gw+2": 0.975,
+     "A4|gw+2": 1.0,
+     "A5|gw+2": 0.475,
+     "A6|gw+2": 1.0,
+     "A7|gw+2": 1.0,
+     "A8|gw+2": 0.5
+    },
+    "false_alarms": {
+     "gw": 5,
+     "gw+1": 5,
+     "gw+2": 7
+    },
+    "fa_per_day": {
+     "gw": 2.8125,
+     "gw+1": 2.8125,
+     "gw+2": 3.9375
+    }
+   }
+  }
+ },
+ "check_firing": {
+  "B0|gw": {
+   "runs": 40,
+   "rssi_geometry": 8
+  },
+  "B0|gw+1": {
+   "runs": 40,
+   "rssi_geometry": 14
+  },
+  "B0|gw+2": {
+   "runs": 40,
+   "rssi_geometry": 20
+  },
+  "B1|gw": {
+   "runs": 40,
+   "element_copy": 6,
+   "new_same_ssid_bssid": 6,
+   "stronger_than_neighbours": 2,
+   "rsn_downgrade": 1,
+   "rssi_geometry": 5
+  },
+  "B1|gw+1": {
+   "runs": 40,
+   "element_copy": 8,
+   "new_same_ssid_bssid": 12,
+   "stronger_than_neighbours": 7,
+   "rsn_downgrade": 2,
+   "rssi_geometry": 10
+  },
+  "B1|gw+2": {
+   "runs": 40,
+   "element_copy": 8,
+   "new_same_ssid_bssid": 12,
+   "stronger_than_neighbours": 8,
+   "rsn_downgrade": 2,
+   "rssi_geometry": 19
+  },
+  "B2|gw": {
+   "runs": 40,
+   "rssi_geometry": 7
+  },
+  "B2|gw+1": {
+   "runs": 40,
+   "rssi_geometry": 11
+  },
+  "B2|gw+2": {
+   "runs": 40,
+   "rssi_geometry": 17
+  },
+  "B3|gw": {
+   "runs": 40,
+   "rssi_geometry": 11
+  },
+  "B3|gw+1": {
+   "runs": 40,
+   "rssi_geometry": 22
+  },
+  "B3|gw+2": {
+   "runs": 40,
+   "rssi_geometry": 26
+  },
+  "B4|gw": {
+   "runs": 40,
+   "rssi_geometry": 7
+  },
+  "B4|gw+1": {
+   "runs": 40,
+   "rssi_geometry": 18
+  },
+  "B4|gw+2": {
+   "runs": 40,
+   "rssi_geometry": 22
+  },
+  "B5|gw": {
+   "runs": 40,
+   "rssi_geometry": 11
+  },
+  "B5|gw+1": {
+   "runs": 40,
+   "rssi_geometry": 18
+  },
+  "B5|gw+2": {
+   "runs": 40,
+   "rssi_geometry": 21
+  },
+  "B6|gw": {
+   "runs": 40,
+   "element_copy": 8,
+   "new_same_ssid_bssid": 8,
+   "rssi_geometry": 12,
+   "stronger_than_neighbours": 5,
+   "rsn_downgrade": 3
+  },
+  "B6|gw+1": {
+   "runs": 40,
+   "new_same_ssid_bssid": 15,
+   "stronger_than_neighbours": 14,
+   "element_copy": 12,
+   "rssi_geometry": 16,
+   "rsn_downgrade": 3
+  },
+  "B6|gw+2": {
+   "runs": 40,
+   "new_same_ssid_bssid": 18,
+   "stronger_than_neighbours": 15,
+   "rssi_geometry": 22,
+   "element_copy": 14,
+   "rsn_downgrade": 3
+  },
+  "B7|gw": {
+   "runs": 40,
+   "rssi_geometry": 8,
+   "new_same_ssid_bssid": 17,
+   "element_copy": 12,
+   "rsn_downgrade": 3,
+   "stronger_than_neighbours": 16,
+   "client_capture": 1
+  },
+  "B7|gw+1": {
+   "runs": 40,
+   "new_same_ssid_bssid": 29,
+   "rssi_geometry": 14,
+   "stronger_than_neighbours": 24,
+   "element_copy": 14,
+   "rsn_downgrade": 4
+  },
+  "B7|gw+2": {
+   "runs": 40,
+   "new_same_ssid_bssid": 33,
+   "rssi_geometry": 17,
+   "stronger_than_neighbours": 28,
+   "element_copy": 17,
+   "rsn_downgrade": 4
+  },
+  "A1|gw": {
+   "runs": 40,
+   "new_same_ssid_bssid": 27,
+   "rsn_downgrade": 17,
+   "stronger_than_neighbours": 23,
+   "rssi_geometry": 10
+  },
+  "A1|gw+1": {
+   "runs": 40,
+   "new_same_ssid_bssid": 38,
+   "rsn_downgrade": 19,
+   "stronger_than_neighbours": 30,
+   "rssi_geometry": 13
+  },
+  "A1|gw+2": {
+   "runs": 40,
+   "new_same_ssid_bssid": 38,
+   "rsn_downgrade": 19,
+   "stronger_than_neighbours": 33,
+   "rssi_geometry": 15
+  },
+  "A2|gw": {
+   "runs": 40,
+   "self_bssid": 39,
+   "rssi_geometry": 4
+  },
+  "A2|gw+1": {
+   "runs": 40,
+   "ie_mismatch": 39,
+   "rssi_geometry": 39,
+   "self_bssid": 39,
+   "seq_interleave": 39,
+   "skew_bimodal": 39
+  },
+  "A2|gw+2": {
+   "runs": 40,
+   "ie_mismatch": 40,
+   "rssi_geometry": 40,
+   "self_bssid": 39,
+   "seq_interleave": 40,
+   "skew_bimodal": 39
+  },
+  "A3|gw": {
+   "runs": 40,
+   "self_bssid": 38,
+   "rssi_geometry": 5
+  },
+  "A3|gw+1": {
+   "runs": 40,
+   "rssi_geometry": 39,
+   "self_bssid": 38,
+   "seq_interleave": 39,
+   "skew_bimodal": 39
+  },
+  "A3|gw+2": {
+   "runs": 40,
+   "rssi_geometry": 39,
+   "self_bssid": 38,
+   "seq_interleave": 39,
+   "skew_bimodal": 39
+  },
+  "A4|gw": {
+   "runs": 40,
+   "self_bssid": 34
+  },
+  "A4|gw+1": {
+   "runs": 40,
+   "rssi_geometry": 30,
+   "self_bssid": 34,
+   "seq_interleave": 33,
+   "skew_bimodal": 5
+  },
+  "A4|gw+2": {
+   "runs": 40,
+   "rssi_geometry": 37,
+   "self_bssid": 34,
+   "seq_interleave": 39,
+   "skew_bimodal": 5
+  },
+  "A5|gw": {
+   "runs": 40,
+   "element_copy": 21,
+   "new_same_ssid_bssid": 12,
+   "self_bssid": 17,
+   "stronger_than_neighbours": 10,
+   "rssi_geometry": 2,
+   "rsn_downgrade": 2
+  },
+  "A5|gw+1": {
+   "runs": 40,
+   "element_copy": 23,
+   "new_same_ssid_bssid": 23,
+   "stronger_than_neighbours": 18,
+   "ie_mismatch": 17,
+   "rsn_downgrade": 19,
+   "rssi_geometry": 19,
+   "self_bssid": 17,
+   "seq_interleave": 17,
+   "skew_bimodal": 17
+  },
+  "A5|gw+2": {
+   "runs": 40,
+   "element_copy": 23,
+   "new_same_ssid_bssid": 23,
+   "stronger_than_neighbours": 20,
+   "ie_mismatch": 17,
+   "rsn_downgrade": 19,
+   "rssi_geometry": 22,
+   "self_bssid": 17,
+   "seq_interleave": 17,
+   "skew_bimodal": 17
+  },
+  "A6|gw": {
+   "runs": 40,
+   "client_downgrade": 39,
+   "self_bssid": 37,
+   "rssi_geometry": 4
+  },
+  "A6|gw+1": {
+   "runs": 40,
+   "client_downgrade": 40,
+   "ie_mismatch": 37,
+   "rsn_downgrade": 37,
+   "rssi_geometry": 33,
+   "self_bssid": 37,
+   "seq_interleave": 37,
+   "skew_bimodal": 36
+  },
+  "A6|gw+2": {
+   "runs": 40,
+   "client_downgrade": 40,
+   "ie_mismatch": 39,
+   "rsn_downgrade": 39,
+   "rssi_geometry": 37,
+   "self_bssid": 37,
+   "seq_interleave": 39,
+   "skew_bimodal": 39
+  },
+  "A7|gw": {
+   "runs": 40,
+   "new_same_ssid_bssid": 29,
+   "rsn_downgrade": 6,
+   "spoofed_deauth": 37,
+   "stronger_than_neighbours": 29,
+   "element_copy": 19,
+   "client_capture": 12,
+   "seq_interleave": 1,
+   "rssi_geometry": 2
+  },
+  "A7|gw+1": {
+   "runs": 40,
+   "new_same_ssid_bssid": 37,
+   "rsn_downgrade": 8,
+   "spoofed_deauth": 40,
+   "stronger_than_neighbours": 38,
+   "element_copy": 22,
+   "rssi_geometry": 7,
+   "client_capture": 13,
+   "seq_interleave": 1
+  },
+  "A7|gw+2": {
+   "runs": 40,
+   "new_same_ssid_bssid": 39,
+   "rsn_downgrade": 8,
+   "spoofed_deauth": 40,
+   "stronger_than_neighbours": 39,
+   "element_copy": 22,
+   "rssi_geometry": 11,
+   "client_capture": 12,
+   "seq_interleave": 1
+  },
+  "A8|gw": {
+   "runs": 40,
+   "element_copy": 15,
+   "new_same_ssid_bssid": 29,
+   "stronger_than_neighbours": 23,
+   "client_capture": 11,
+   "rsn_downgrade": 10,
+   "rssi_geometry": 3
+  },
+  "A8|gw+1": {
+   "runs": 40,
+   "element_copy": 20,
+   "new_same_ssid_bssid": 38,
+   "stronger_than_neighbours": 31,
+   "client_capture": 12,
+   "rsn_downgrade": 10,
+   "rssi_geometry": 6
+  },
+  "A8|gw+2": {
+   "runs": 40,
+   "element_copy": 20,
+   "new_same_ssid_bssid": 38,
+   "stronger_than_neighbours": 34,
+   "rssi_geometry": 11,
+   "client_capture": 12,
+   "rsn_downgrade": 10
+  }
+ },
+ "dev": {
+  "detection": {
+   "A1|gw": {
+    "detected": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A1|gw+1": {
+    "detected": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A1|gw+2": {
+    "detected": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A2|gw": {
+    "detected": 39,
+    "runs": 40,
+    "rate": 0.975,
+    "ci95": [
+     0.8711863091181636,
+     0.9955731685462955
+    ]
+   },
+   "A2|gw+1": {
+    "detected": 40,
+    "runs": 40,
+    "rate": 1.0,
+    "ci95": [
+     0.9123783975415363,
+     1.0
+    ]
+   },
+   "A2|gw+2": {
+    "detected": 40,
+    "runs": 40,
+    "rate": 1.0,
+    "ci95": [
+     0.9123783975415363,
+     1.0
+    ]
+   },
+   "A3|gw": {
+    "detected": 38,
+    "runs": 40,
+    "rate": 0.95,
+    "ci95": [
+     0.8349612250489412,
+     0.9861793327384413
+    ]
+   },
+   "A3|gw+1": {
+    "detected": 39,
+    "runs": 40,
+    "rate": 0.975,
+    "ci95": [
+     0.8711863091181636,
+     0.9955731685462955
+    ]
+   },
+   "A3|gw+2": {
+    "detected": 39,
+    "runs": 40,
+    "rate": 0.975,
+    "ci95": [
+     0.8711863091181636,
+     0.9955731685462955
+    ]
+   },
+   "A4|gw": {
+    "detected": 34,
+    "runs": 40,
+    "rate": 0.85,
+    "ci95": [
+     0.7092767550401498,
+     0.9293881232389256
+    ]
+   },
+   "A4|gw+1": {
+    "detected": 39,
+    "runs": 40,
+    "rate": 0.975,
+    "ci95": [
+     0.8711863091181636,
+     0.9955731685462955
+    ]
+   },
+   "A4|gw+2": {
+    "detected": 40,
+    "runs": 40,
+    "rate": 1.0,
+    "ci95": [
+     0.9123783975415363,
+     1.0
+    ]
+   },
+   "A5|gw": {
+    "detected": 17,
+    "runs": 40,
+    "rate": 0.425,
+    "ci95": [
+     0.2850939246378106,
+     0.5780493157309589
+    ]
+   },
+   "A5|gw+1": {
+    "detected": 17,
+    "runs": 40,
+    "rate": 0.425,
+    "ci95": [
+     0.2850939246378106,
+     0.5780493157309589
+    ]
+   },
+   "A5|gw+2": {
+    "detected": 17,
+    "runs": 40,
+    "rate": 0.425,
+    "ci95": [
+     0.2850939246378106,
+     0.5780493157309589
+    ]
+   },
+   "A6|gw": {
+    "detected": 37,
+    "runs": 40,
+    "rate": 0.925,
+    "ci95": [
+     0.8013576634835684,
+     0.9741639744267374
+    ]
+   },
+   "A6|gw+1": {
+    "detected": 40,
+    "runs": 40,
+    "rate": 1.0,
+    "ci95": [
+     0.9123783975415363,
+     1.0
+    ]
+   },
+   "A6|gw+2": {
+    "detected": 40,
+    "runs": 40,
+    "rate": 1.0,
+    "ci95": [
+     0.9123783975415363,
+     1.0
+    ]
+   },
+   "A7|gw": {
+    "detected": 37,
+    "runs": 40,
+    "rate": 0.925,
+    "ci95": [
+     0.8013576634835684,
+     0.9741639744267374
+    ]
+   },
+   "A7|gw+1": {
+    "detected": 40,
+    "runs": 40,
+    "rate": 1.0,
+    "ci95": [
+     0.9123783975415363,
+     1.0
+    ]
+   },
+   "A7|gw+2": {
+    "detected": 40,
+    "runs": 40,
+    "rate": 1.0,
+    "ci95": [
+     0.9123783975415363,
+     1.0
+    ]
+   },
+   "A8|gw": {
+    "detected": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A8|gw+1": {
+    "detected": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A8|gw+2": {
+    "detected": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   }
+  },
+  "notice_rate": {
+   "A1|gw": {
+    "noticed": 27,
+    "runs": 40,
+    "rate": 0.675,
+    "ci95": [
+     0.5201774606620777,
+     0.7991549784774601
+    ]
+   },
+   "A1|gw+1": {
+    "noticed": 38,
+    "runs": 40,
+    "rate": 0.95,
+    "ci95": [
+     0.8349612250489412,
+     0.9861793327384413
+    ]
+   },
+   "A1|gw+2": {
+    "noticed": 38,
+    "runs": 40,
+    "rate": 0.95,
+    "ci95": [
+     0.8349612250489412,
+     0.9861793327384413
+    ]
+   },
+   "A2|gw": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A2|gw+1": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A2|gw+2": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A3|gw": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A3|gw+1": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A3|gw+2": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A4|gw": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A4|gw+1": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A4|gw+2": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A5|gw": {
+    "noticed": 12,
+    "runs": 40,
+    "rate": 0.3,
+    "ci95": [
+     0.18074845154920366,
+     0.45430018943418177
+    ]
+   },
+   "A5|gw+1": {
+    "noticed": 23,
+    "runs": 40,
+    "rate": 0.575,
+    "ci95": [
+     0.42195068426904103,
+     0.7149060753621894
+    ]
+   },
+   "A5|gw+2": {
+    "noticed": 23,
+    "runs": 40,
+    "rate": 0.575,
+    "ci95": [
+     0.42195068426904103,
+     0.7149060753621894
+    ]
+   },
+   "A6|gw": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A6|gw+1": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A6|gw+2": {
+    "noticed": 0,
+    "runs": 40,
+    "rate": 0.0,
+    "ci95": [
+     0.0,
+     0.08762160245846368
+    ]
+   },
+   "A7|gw": {
+    "noticed": 29,
+    "runs": 40,
+    "rate": 0.725,
+    "ci95": [
+     0.5716504406714658,
+     0.8389198382222256
+    ]
+   },
+   "A7|gw+1": {
+    "noticed": 37,
+    "runs": 40,
+    "rate": 0.925,
+    "ci95": [
+     0.8013576634835684,
+     0.9741639744267374
+    ]
+   },
+   "A7|gw+2": {
+    "noticed": 39,
+    "runs": 40,
+    "rate": 0.975,
+    "ci95": [
+     0.8711863091181636,
+     0.9955731685462955
+    ]
+   },
+   "A8|gw": {
+    "noticed": 29,
+    "runs": 40,
+    "rate": 0.725,
+    "ci95": [
+     0.5716504406714658,
+     0.8389198382222256
+    ]
+   },
+   "A8|gw+1": {
+    "noticed": 38,
+    "runs": 40,
+    "rate": 0.95,
+    "ci95": [
+     0.8349612250489412,
+     0.9861793327384413
+    ]
+   },
+   "A8|gw+2": {
+    "noticed": 38,
+    "runs": 40,
+    "rate": 0.95,
+    "ci95": [
+     0.8349612250489412,
+     0.9861793327384413
+    ]
+   }
+  },
+  "ttd": {
+   "A1|gw": {
+    "median_s": NaN,
+    "p95_s": NaN,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 0
+   },
+   "A1|gw+1": {
+    "median_s": NaN,
+    "p95_s": NaN,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 0
+   },
+   "A1|gw+2": {
+    "median_s": NaN,
+    "p95_s": NaN,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 0
+   },
+   "A2|gw": {
+    "median_s": 0.7929999828338623,
+    "p95_s": 3.042299938201909,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 39
+   },
+   "A2|gw+1": {
+    "median_s": 0.7749999761581421,
+    "p95_s": 1.1028500676155089,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 40
+   },
+   "A2|gw+2": {
+    "median_s": 0.7749999761581421,
+    "p95_s": 1.1028500676155089,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 40
+   },
+   "A3|gw": {
+    "median_s": 0.6410000324249268,
+    "p95_s": 1.1563499331474303,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 38
+   },
+   "A3|gw+1": {
+    "median_s": 0.6549999713897705,
+    "p95_s": 1.162899923324585,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 39
+   },
+   "A3|gw+2": {
+    "median_s": 0.6549999713897705,
+    "p95_s": 1.162899923324585,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 39
+   },
+   "A4|gw": {
+    "median_s": 0.8834999799728394,
+    "p95_s": 39.40804996490485,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 34
+   },
+   "A4|gw+1": {
+    "median_s": 0.931999921798706,
+    "p95_s": 13.3628000497818,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 39
+   },
+   "A4|gw+2": {
+    "median_s": 0.8834999799728394,
+    "p95_s": 12.386850059032437,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 40
+   },
+   "A5|gw": {
+    "median_s": 0.8340001106262207,
+    "p95_s": 7.855400037765489,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 17
+   },
+   "A5|gw+1": {
+    "median_s": 0.7620000839233398,
+    "p95_s": 5.455400037765494,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 17
+   },
+   "A5|gw+2": {
+    "median_s": 0.7620000839233398,
+    "p95_s": 3.9578000545501606,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 17
+   },
+   "A6|gw": {
+    "median_s": 7.551000118255615,
+    "p95_s": 24.85459995269776,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 37
+   },
+   "A6|gw+1": {
+    "median_s": 5.541499972343445,
+    "p95_s": 15.649650049209574,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 40
+   },
+   "A6|gw+2": {
+    "median_s": 5.388000011444092,
+    "p95_s": 13.585800051689143,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 40
+   },
+   "A7|gw": {
+    "median_s": 13.085000038146973,
+    "p95_s": 24.43720006942756,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 37
+   },
+   "A7|gw+1": {
+    "median_s": 13.027000069618225,
+    "p95_s": 18.836950099468233,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 40
+   },
+   "A7|gw+2": {
+    "median_s": 13.027000069618225,
+    "p95_s": 18.836950099468233,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 40
+   },
+   "A8|gw": {
+    "median_s": NaN,
+    "p95_s": NaN,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 0
+   },
+   "A8|gw+1": {
+    "median_s": NaN,
+    "p95_s": NaN,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 0
+   },
+   "A8|gw+2": {
+    "median_s": NaN,
+    "p95_s": NaN,
+    "contract_median_s": NaN,
+    "contract_p95_s": NaN,
+    "n": 0
+   }
+  },
+  "false_alarms": {
+   "B0|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B0|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B0|gw+2": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B1|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B1|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B1|gw+2": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B2|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B2|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B2|gw+2": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B3|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B3|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B3|gw+2": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B4|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B4|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B4|gw+2": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B5|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B5|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B5|gw+2": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B6|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B6|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B6|gw+2": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B7|gw": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B7|gw+1": {
+    "alarms": 0,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ],
+    "examples": []
+   },
+   "B7|gw+2": {
+    "alarms": 1,
+    "runs": 40,
+    "days": 0.2222222222222222,
+    "per_day": 4.5,
+    "ci95_per_day": [
+     0.11393013592930429,
+     25.072395259225047
+    ],
+    "examples": [
+     {
+      "seed": 38,
+      "events": [
+       {
+        "type": "same_ssid_neighbour",
+        "bssid": "e4:c3:2a:bb:e7:97",
+        "t_on": 368.453,
+        "same_model": false,
+        "security": "WPA2",
+        "pos": [
+         12.57,
+         17.05
+        ]
+       },
+       {
+        "type": "client_tries_neighbour",
+        "t": 474.783,
+        "client": "24:0a:c4:a3:98:6b",
+        "neighbour": "e4:c3:2a:bb:e7:97",
+        "returned_after_s": 1.17
+       },
+       {
+        "type": "client_tries_neighbour",
+        "t": 388.422,
+        "client": "24:0a:c4:a3:98:6b",
+        "neighbour": "e4:c3:2a:bb:e7:97",
+        "returned_after_s": 2.59
+       },
+       {
+        "type": "client_tries_neighbour",
+        "t": 470.457,
+        "client": "24:0a:c4:39:b4:51",
+        "neighbour": "e4:c3:2a:bb:e7:97",
+        "returned_after_s": 1.46
+       }
+      ],
+      "n_genuine_deauth": 3
+     }
+    ]
+   }
+  },
+  "benign_notices": {
+   "B0|gw": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B0|gw+1": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B0|gw+2": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B1|gw": {
+    "notices": 6,
+    "runs": 40,
+    "runs_with_notice": 6,
+    "days": 0.2222222222222222,
+    "per_day": 27.0,
+    "ci95_per_day": [
+     9.908524140708826,
+     58.767633101334084
+    ]
+   },
+   "B1|gw+1": {
+    "notices": 12,
+    "runs": 40,
+    "runs_with_notice": 12,
+    "days": 0.2222222222222222,
+    "per_day": 54.0,
+    "ci95_per_day": [
+     27.902587989249902,
+     94.32713271679631
+    ]
+   },
+   "B1|gw+2": {
+    "notices": 12,
+    "runs": 40,
+    "runs_with_notice": 12,
+    "days": 0.2222222222222222,
+    "per_day": 54.0,
+    "ci95_per_day": [
+     27.902587989249902,
+     94.32713271679631
+    ]
+   },
+   "B2|gw": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B2|gw+1": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B2|gw+2": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B3|gw": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B3|gw+1": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B3|gw+2": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B4|gw": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B4|gw+1": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B4|gw+2": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B5|gw": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B5|gw+1": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B5|gw+2": {
+    "notices": 0,
+    "runs": 40,
+    "runs_with_notice": 0,
+    "days": 0.2222222222222222,
+    "per_day": 0.0,
+    "ci95_per_day": [
+     0.0,
+     16.599957543512712
+    ]
+   },
+   "B6|gw": {
+    "notices": 8,
+    "runs": 40,
+    "runs_with_notice": 8,
+    "days": 0.2222222222222222,
+    "per_day": 36.0,
+    "ci95_per_day": [
+     15.54224479536825,
+     70.93435149086991
+    ]
+   },
+   "B6|gw+1": {
+    "notices": 15,
+    "runs": 40,
+    "runs_with_notice": 15,
+    "days": 0.2222222222222222,
+    "per_day": 67.5,
+    "ci95_per_day": [
+     37.779237597524876,
+     111.33098492168631
+    ]
+   },
+   "B6|gw+2": {
+    "notices": 18,
+    "runs": 40,
+    "runs_with_notice": 18,
+    "days": 0.2222222222222222,
+    "per_day": 81.0,
+    "ci95_per_day": [
+     48.00573351179787,
+     128.01492120387596
+    ]
+   },
+   "B7|gw": {
+    "notices": 17,
+    "runs": 40,
+    "runs_with_notice": 17,
+    "days": 0.2222222222222222,
+    "per_day": 76.5,
+    "ci95_per_day": [
+     44.564069113232776,
+     122.48391067157975
+    ]
+   },
+   "B7|gw+1": {
+    "notices": 29,
+    "runs": 40,
+    "runs_with_notice": 29,
+    "days": 0.2222222222222222,
+    "per_day": 130.5,
+    "ci95_per_day": [
+     87.3978981189657,
+     187.4197684736397
+    ]
+   },
+   "B7|gw+2": {
+    "notices": 33,
+    "runs": 40,
+    "runs_with_notice": 33,
+    "days": 0.2222222222222222,
+    "per_day": 148.5,
+    "ci95_per_day": [
+     102.2205670772842,
+     208.54921171126182
+    ]
+   }
+  },
+  "other_incidents": {
+   "A1|gw": 0,
+   "A1|gw+1": 0,
+   "A1|gw+2": 0,
+   "A2|gw": 0,
+   "A2|gw+1": 0,
+   "A2|gw+2": 0,
+   "A3|gw": 0,
+   "A3|gw+1": 0,
+   "A3|gw+2": 0,
+   "A4|gw": 0,
+   "A4|gw+1": 0,
+   "A4|gw+2": 0,
+   "A5|gw": 0,
+   "A5|gw+1": 0,
+   "A5|gw+2": 0,
+   "A6|gw": 0,
+   "A6|gw+1": 0,
+   "A6|gw+2": 0,
+   "A7|gw": 0,
+   "A7|gw+1": 0,
+   "A7|gw+2": 0,
+   "A8|gw": 0,
+   "A8|gw+1": 0,
+   "A8|gw+2": 0
+  }
+ },
+ "tuning_top": [
+  {
+   "theta": 0.55,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.75,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.55,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.8,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.55,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.85,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.6,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.75,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.6,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.8,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.6,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.85,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.65,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.75,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 0
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.0
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.65,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.8,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 0
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.0
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.65,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.85,
+   "imp_rssi_min": -82.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 0
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.0
+   },
+   "feasible": true
+  },
+  {
+   "theta": 0.55,
+   "theta_alarm": 0.9,
+   "theta_downgrade": 0.75,
+   "imp_rssi_min": -79.0,
+   "mean_detection": 0.6593749999999999,
+   "detection": {
+    "A1|gw": 0.0,
+    "A2|gw": 0.975,
+    "A3|gw": 0.95,
+    "A4|gw": 0.85,
+    "A5|gw": 0.425,
+    "A6|gw": 0.925,
+    "A7|gw": 0.925,
+    "A8|gw": 0.0,
+    "A1|gw+1": 0.0,
+    "A2|gw+1": 1.0,
+    "A3|gw+1": 0.975,
+    "A4|gw+1": 0.975,
+    "A5|gw+1": 0.425,
+    "A6|gw+1": 1.0,
+    "A7|gw+1": 1.0,
+    "A8|gw+1": 0.0,
+    "A1|gw+2": 0.0,
+    "A2|gw+2": 1.0,
+    "A3|gw+2": 0.975,
+    "A4|gw+2": 1.0,
+    "A5|gw+2": 0.425,
+    "A6|gw+2": 1.0,
+    "A7|gw+2": 1.0,
+    "A8|gw+2": 0.0
+   },
+   "false_alarms": {
+    "gw": 0,
+    "gw+1": 0,
+    "gw+2": 1
+   },
+   "fa_per_day": {
+    "gw": 0.0,
+    "gw+1": 0.0,
+    "gw+2": 0.5625
+   },
+   "feasible": true
+  }
+ ]
+}
