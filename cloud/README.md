@@ -304,6 +304,7 @@ assistant or translation, which only read the event data.
 | `TWINSPOTTER_REPLAY_PERIOD_HOURS` | `168` | The timeline repeats this often (longer if the file spans more) |
 | `TWINSPOTTER_REPLAY_RETENTION_HOURS` | `192` | Events older than this are deleted; the newest readiness report of each home is kept |
 | `TWINSPOTTER_REPLAY_MAX_EVENTS` | `60000` | Cap on stored events; the oldest heartbeats go first |
+| `TWINSPOTTER_REPLAY_HEALTH_ISSUES` | on | `0`: no scripted witness-health issues in the replayed heartbeats |
 | `TWINSPOTTER_MCP_HTTP` | on | `0`: do not serve the MCP tools at `/mcp` |
 | `TWINSPOTTER_MCP_PER_MINUTE` | `60` | MCP requests per client address per minute (429 above) |
 
@@ -320,7 +321,9 @@ is in `bench/results/showcase.md`). Nothing replayed is radio traffic.
   first the lead block (an active twin that reaches four homes of one building within an hour, a
   new same-name neighbour, a client downgrade, a passive twin, a downgrade twin), then the week's
   heartbeats, notices, alarms and campaigns. Each replayed event gets a fresh `event_id` and the
-  time at which it is replayed as `ts`; the rest of its body is unchanged.
+  time at which it is replayed as `ts`; the rest of its body is unchanged, except the heartbeats
+  of five homes that carry scripted witness-health issues (see "Witness health and coverage
+  posture"; `TWINSPOTTER_REPLAY_HEALTH_ISSUES=0` turns them off).
 - Replayed events go through `Store.ingest`, the same contract validation as `POST /v1/events`.
   `TWINSPOTTER_READ_ONLY=1` still closes HTTP ingest; the replay runs inside the process.
 - Triage is not reset with the events. Each loop replays notices with fresh IDs, so a triaged
@@ -444,7 +447,7 @@ both come back as manual actions. `target=current` changes nothing.
 ## Operator assistant
 
 A language-model operator assistant on the Claude API (`twinspotter_cloud/assistant.py`).
-It runs a tool-use loop inside the API process. Its tools are the MCP server's nine tools,
+It runs a tool-use loop inside the API process. Its tools are the MCP server's tools,
 listed and called in-process (`MCPServer.list_tools()` / `call_tool()`), so the assistant
 and the MCP interface share one definition and one implementation. Every tool only reads.
 
@@ -545,6 +548,7 @@ Client configuration (any MCP host that launches stdio servers):
 | `home_migration_whatif` | `home_id`, `target` (optional) | The what-if of `GET /v1/homes/{id}/whatif`, for every target or one |
 | `fleet_migration_whatif` | `limit` | The fleet what-if of `GET /v1/fleet/whatif` |
 | `home_usp_plan` | `home_id`, `target` (`plan` or a what-if target) | The dry-run USP operations of `GET /v1/homes/{id}/plan/usp` |
+| `fleet_health` | `home_id` (optional), `limit` | Witness health and coverage posture of `GET /v1/fleet/health`, or one home's health (without the series) |
 
 An unknown home returns a tool error (`is_error`) with a message the agent can act on.
 The tools read triage state and allowlists but cannot write them: there is no triage tool,
@@ -553,7 +557,7 @@ The MCP SDK used is `mcp` 2.x (`MCPServer`).
 
 ## Remote MCP (streamable HTTP)
 
-The API serves the same nine read-only tools at `/mcp` (streamable HTTP, stateless, JSON
+The API serves the same read-only tools at `/mcp` (streamable HTTP, stateless, JSON
 responses). On the hosted demo that is `https://twinspotter.pallabdas.me/mcp`, over the
 simulated fleet. There is no ingest tool, and no authentication because nothing can be
 changed. Each client address (the proxy's `X-Forwarded-For` entry) may send 60 requests a
@@ -828,6 +832,85 @@ table and a filter in the campaign query; it is the next step.
   https://www.internetsociety.org/resources/doc/2022/internet-impact-brief-india-cert-in-cybersecurity-directions-2022/
 
 The rule text itself was not read; the points above come from these secondary summaries.
+
+## Witness health and coverage posture
+
+Is the detection software alive and light on every gateway, and how much of the benchmark's
+detection does each home have right now? Computed from the `heartbeat` events every gateway
+already sends (`witnesses_online`, `frames_processed`, `cpu_pct`, `mem_mb`); no contract change.
+Code in `twinspotter_cloud/health.py`, tests in `tests/test_health.py`.
+
+`GET /v1/fleet/health` (`window_hours`, default 24; `limit`, default 50; `now`) returns:
+
+- `homes`: `healthy`, `degraded`, `stale`, `reporting`. A home is **stale** when its newest
+  heartbeat is older than `TWINSPOTTER_HEALTH_STALE_INTERVALS` (2) times the expected interval
+  `TWINSPOTTER_HEARTBEAT_EXPECTED_S` (10800 s, the showcase's three hours; a deployment would use
+  3600), or when it never sent one. It is **degraded** when a witness is offline, CPU or memory is
+  over budget, or fewer than `TWINSPOTTER_HEALTH_MIN_DELIVERY` (0.9) of the expected heartbeats
+  arrived in the window. Otherwise **healthy**.
+- `heartbeat_delivery`: heartbeats received in the window divided by those expected (window length
+  over the interval, or the time since the home's first heartbeat), capped at 1 per home, fleet-wide
+  and over 7 days. Received means stored with its `ts` in the window, late or not.
+- `witnesses`: online now (stale homes excluded) and installed. A home's installed size is the most
+  witnesses it has reported online in the retained history, or the `witnesses_total` of its
+  incidents; **witness offline** is the latest `witnesses_online` below that.
+- `resources`: p50, p95 and max of `cpu_pct` and `mem_mb` over each home's latest heartbeat, homes
+  over the budgets `TWINSPOTTER_BUDGET_CPU_PCT` (2.0) and `TWINSPOTTER_BUDGET_MEM_MB` (128), and
+  `measurement_basis`: these are values reported by the simulated gateways; the figures come from
+  the witness engine measured on a laptop reading capture files, not from gateway hardware.
+- `delivery`: homes with events delivered more than `TWINSPOTTER_DELAY_THRESHOLD_S` after detection
+  in the window (the lag of `delivery.py`). Shown as the reason `delayed_delivery`; it does not
+  degrade a home, whose detections arrived, only later.
+- `posture`: homes per deployment tier (`gateway_only`, `one_node`, `two_nodes`), by installed size
+  and by witnesses online now, each with `reference_alarm_rate`, the benchmark's alarm rate for the
+  careful attacker A4 in that deployment: 85.3 %, 96.7 %, 98.7 % (`../bench/results/summary.md`,
+  simulation, evaluation seeds 4000-4149). These are reference figures from simulation, not a
+  measurement of the fleet. `upgrade` lists the homes that would gain coverage with one more node
+  (gateway alone to one node, one node to two), `homes_that_would_gain` counts them, and `restore`
+  lists homes whose online tier is below their installed tier (a witness to bring back).
+- `issues`: the homes with any reason (`no_heartbeat`, `stale`, `witness_offline`,
+  `cpu_over_budget`, `mem_over_budget`, `low_delivery`, `delayed_delivery`), stale first, each with
+  the reason's `since`, witnesses, delivery, CPU and memory, tiers and recent incidents.
+- `simulated_issues`: in replay mode, the issues the replay scripted (below).
+
+`GET /v1/homes/{home_id}/health` (`window_hours`, default 168) returns the same row for one home
+(status judged over 24 h, as on the fleet page), the heartbeat `series` of the window with
+`gap_before` marked where two heartbeats are more than 1.5 intervals apart, `gaps` (an open gap
+when the newest heartbeat is that old), the tiers with their reference rates and the rate of the
+next tier. 404 for an unknown home. The MCP tool `fleet_health` returns either answer (with
+`home_id`, without the series).
+
+**Scripted issues in the replay.** The showcase file repeats each home's heartbeat with the same
+figures all week, so the health view of the replay would be all green. With
+`TWINSPOTTER_REPLAY_HEALTH_ISSUES` on (default) the replay rewrites the heartbeats of five homes
+without incidents when it loads the file (`twinspotter_cloud/health_sim.py`; the file is
+unchanged): three homes with two nodes report one witness fewer for 12 hours, one home with one
+node sends no heartbeat for 9 hours, one gateway-only home reports 3.1 % CPU for 48 hours. The
+homes are picked deterministically (a hash of the home ID); the windows sit at the end of the
+week, so a fresh replay opens with two homes missing a witness, one stale home and one over
+budget, and wrap into the next loop. `GET /v1/replay` and `GET /v1/fleet/health` list them with
+`simulated: true` and the note "scripted for the demo, not produced by the engine".
+
+```bash
+curl -s localhost:8787/v1/fleet/health | python3 -m json.tool | head -40
+curl -s localhost:8787/v1/homes/home-1047/health
+```
+
+| Variable | Default | Effect |
+|---|---|---|
+| `TWINSPOTTER_HEARTBEAT_EXPECTED_S` | `10800` | Expected interval between heartbeats |
+| `TWINSPOTTER_HEALTH_STALE_INTERVALS` | `2` | A home is stale after this many intervals without a heartbeat |
+| `TWINSPOTTER_HEALTH_MIN_DELIVERY` | `0.9` | Below this share of expected heartbeats a home is degraded |
+| `TWINSPOTTER_BUDGET_CPU_PCT` | `2.0` | CPU budget for the witness on a gateway |
+| `TWINSPOTTER_BUDGET_MEM_MB` | `128` | Memory budget for the witness on a gateway |
+| `TWINSPOTTER_REPLAY_HEALTH_ISSUES` | on | `0`: replay the heartbeats as they are in the file |
+
+Tests: `test_health.py` (ten homes with a 9-hour gap, a witness offline and CPU at 3.1 %: counts,
+reasons and `since`, delivery as received over expected, budgets from the environment, tiers and
+the upgrade list, delayed delivery as information only, installed size from incidents, homes with
+no heartbeat, gaps in the series, the HTTP routes and `now`, the MCP tool, and the replay
+transform: deterministic plan, homes with incidents spared, rewritten heartbeats, a fresh replay
+that opens with the issues, and the showcase file not all green).
 
 ## Tests
 
