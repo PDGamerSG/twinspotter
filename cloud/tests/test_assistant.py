@@ -18,6 +18,9 @@ TOOLS = {
     "home_migration_plan",
     "fleet_readiness",
     "fleet_summary",
+    "home_migration_whatif",
+    "fleet_migration_whatif",
+    "home_usp_plan",
 }
 
 
