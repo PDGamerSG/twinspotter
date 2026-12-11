@@ -6,6 +6,18 @@ on:
     branches: [main]
 
 jobs:
+  edge:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install
+        run: pip install -e edge -e sim pytest
+      - name: Test
+        run: python -m pytest edge/tests sim/tests bench/tests -q
+
   cloud:
     runs-on: ubuntu-latest
     steps:
@@ -40,7 +52,7 @@ jobs:
 
   gate:
     if: always()
-    needs: [cloud, dashboard]
+    needs: [edge, cloud, dashboard]
     runs-on: ubuntu-latest
     steps:
       - name: All jobs passed
