@@ -366,6 +366,18 @@ CSV_FIELDS = [
 ]
 
 
+# A cell starting with one of these is read as a formula by spreadsheet programs (CSV injection).
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def csv_cell(value: Any) -> Any:
+    """`value` safe to open in a spreadsheet: text that would start a formula gets a leading apostrophe. Building
+    and home ids come from the gateways and can be any text. Numbers are left as they are."""
+    if isinstance(value, str) and value.startswith(FORMULA_START):
+        return "'" + value
+    return value
+
+
 def report_csv(report: dict[str, Any]) -> str:
     """One row per building under a header row. Evidence checks become `alarm_check_<check>` and
     `notice_check_<check>` columns (every check seen in the report, 0 where a building has none)."""
@@ -399,7 +411,7 @@ def report_csv(report: dict[str, Any]) -> str:
             **{f"alarm_check_{c}": b["alarms_by_check"].get(c, 0) for c in checks_a},
             **{f"notice_check_{c}": b["notices_by_check"].get(c, 0) for c in checks_n},
         }
-        w.writerow(row)
+        w.writerow({k: csv_cell(v) for k, v in row.items()})
     return buf.getvalue()
 
 
@@ -481,4 +493,4 @@ def build_router(store: Store, queries_for: Callable[[Request], Queries], replay
     return router
 
 
-__all__ = ["build_router", "weekly_report", "report_csv", "health_rows"]
+__all__ = ["build_router", "weekly_report", "report_csv", "csv_cell", "health_rows"]
