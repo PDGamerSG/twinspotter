@@ -319,3 +319,73 @@ def test_verify_endpoint_works_on_a_read_only_deployment(store, events):
     data = c.get(f"/v1/incidents/{events['alarm']['event_id']}/bundle").content
     r = c.post("/v1/bundles/verify", files={"file": ("b.zip", data, "application/zip")})
     assert r.status_code == 200 and r.json()["ok"]
+
+
+# ---- hostile uploads (found in a review) -----------------------------------------------------------------------
+
+
+def test_verify_a_deeply_nested_manifest_is_unreadable_not_a_crash(app):
+    """A few hundred bytes of nested brackets made json.loads raise RecursionError: a 500 on the public demo."""
+    data = EV.zip_bytes({"MANIFEST.json": b"[" * 200_000})
+    out = EV.verify_bundle(data)
+    assert not out["readable"] and "not valid JSON" in out["error"]
+    r = app.post("/v1/bundles/verify", files={"file": ("b.zip", data, "application/zip")})
+    assert r.status_code == 200 and r.json()["readable"] is False
+
+
+@pytest.mark.parametrize("claimed, value", [
+    ("é" * 64, "0" * 64),   # non-ASCII bundle_sha256: sign() could not encode it
+    ("a" * 64, "é" * 64),   # non-ASCII signature value: compare_digest refuses non-ASCII str
+    ("a" * 64, None),            # no value at all
+], ids=["non-ascii-hash", "non-ascii-signature", "no-signature-value"])
+def test_verify_a_signed_manifest_with_garbage_hash_or_signature(app, monkeypatch, claimed, value):
+    monkeypatch.setenv(EV.KEY_ENV, KEY)
+    manifest = {"format": EV.BUNDLE_FORMAT, "files": [], "bundle_sha256": claimed,
+                "signature": {"status": "signed", "algorithm": "HMAC-SHA256", "value": value}}
+    data = EV.zip_bytes({"MANIFEST.json": json.dumps(manifest).encode("utf-8")})
+    out = EV.verify_bundle(data, KEY.encode("utf-8"))
+    assert out["readable"] and not out["ok"] and out["signature"]["status"] == "invalid"
+    r = app.post("/v1/bundles/verify", files={"file": ("b.zip", data, "application/zip")})
+    assert r.status_code == 200, r.text
+    assert r.json()["signature"]["status"] == "invalid"
+
+
+@pytest.mark.anyio
+async def test_verify_stops_reading_a_chunked_upload_at_the_cap(store):
+    """Without Content-Length (chunked transfer) the whole body used to be parsed, and spooled to disk, before the
+    2 MB cap was checked. Now the body is read with a cap and the request is refused as soon as it passes it."""
+    asgi = create_app(store, read_only=True, mcp_http=False)
+    boundary = "x" * 16
+    head = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"b.zip\"\r\n"
+            "Content-Type: application/zip\r\n\r\n").encode()
+    chunk = b"0" * (256 * 1024)
+    total_chunks = 64  # 16 MB on offer
+    served = 0
+
+    async def receive():
+        nonlocal served
+        if served == 0:
+            served += 1
+            return {"type": "http.request", "body": head, "more_body": True}
+        if served <= total_chunks:
+            served += 1
+            return {"type": "http.request", "body": chunk, "more_body": True}
+        return {"type": "http.request", "body": f"\r\n--{boundary}--\r\n".encode(), "more_body": False}
+
+    sent: list[dict] = []
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
+        "path": "/v1/bundles/verify", "raw_path": b"/v1/bundles/verify", "query_string": b"", "root_path": "",
+        "headers": [(b"host", b"testserver"), (b"transfer-encoding", b"chunked"),
+                    (b"content-type", f"multipart/form-data; boundary={boundary}".encode())],
+        "client": ("127.0.0.1", 1234), "server": ("testserver", 80),
+    }
+    await asgi(scope, receive, send)
+    start = next(m for m in sent if m["type"] == "http.response.start")
+    assert start["status"] == 413
+    # at most the cap (2 MB plus framing room) was read: 2 MB is 8 chunks of 256 KB
+    assert served <= 1 + 10, served

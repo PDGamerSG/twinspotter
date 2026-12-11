@@ -375,7 +375,7 @@ def verify_bundle(data: bytes, key: bytes | None = None) -> dict[str, Any]:
         return _fail(f"no {MANIFEST} in the ZIP; not a TwinSpotter bundle")
     try:
         manifest = json.loads(entries[MANIFEST].decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):  # deep nesting: RecursionError
         return _fail(f"{MANIFEST} is not valid JSON")
     listed = manifest.get("files") if isinstance(manifest, dict) else None
     if not isinstance(listed, list) or not all(
@@ -416,8 +416,11 @@ def verify_bundle(data: bytes, key: bytes | None = None) -> dict[str, Any]:
         signature = {"status": "not_checked", "key_id": sig.get("key_id"),
                      "note": "Signed, but no TWINSPOTTER_BUNDLE_KEY is configured here to check it."}
     else:
-        good = isinstance(claimed, str) and isinstance(sig.get("value"), str) and hmac.compare_digest(
-            sign(claimed, key), sig["value"])
+        value = sig.get("value")
+        # both sides as bytes: a non-ASCII hash or signature in a hostile manifest is simply invalid
+        good = isinstance(claimed, str) and isinstance(value, str) and hmac.compare_digest(
+            hmac.new(key, claimed.encode("utf-8"), hashlib.sha256).hexdigest().encode("ascii"),
+            value.encode("utf-8"))
         signature = {"status": "valid" if good else "invalid", "key_id": sig.get("key_id"),
                      "key_id_here": key_id(key)}
 
@@ -438,6 +441,31 @@ def verify_bundle(data: bytes, key: bytes | None = None) -> dict[str, Any]:
 
 
 # ---- HTTP -----------------------------------------------------------------------------------------------------
+
+
+async def _read_capped(request: Request, cap: int) -> bytes | None:
+    """The request body, or None as soon as it passes `cap` bytes. Content-Length can be absent (chunked transfer),
+    so the cap is enforced while reading, before anything is parsed or spooled to disk."""
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > cap:
+            return None
+    return bytes(body)
+
+
+def _buffered(request: Request, body: bytes) -> Request:
+    """A copy of `request` whose body is `body` (already read), for the form parser."""
+    sent = False
+
+    async def receive() -> dict[str, Any]:
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    return Request(request.scope, receive)
 
 
 def _safe(event_id: str) -> str:
@@ -512,17 +540,21 @@ def build_router(
                                            f"{wait} s"}, status_code=429, headers={"Retry-After": str(wait)})
         too_big = JSONResponse({"detail": f"a bundle is at most {MAX_UPLOAD_BYTES // (1024 * 1024)} MB"},
                                status_code=413)
+        cap = MAX_UPLOAD_BYTES + 64 * 1024  # room for the multipart framing
         try:
             length = int(request.headers.get("content-length") or 0)
         except ValueError:
             length = 0
-        if length > MAX_UPLOAD_BYTES + 64 * 1024:  # room for the multipart framing
+        if length > cap:
             return too_big
         if not (request.headers.get("content-type") or "").startswith("multipart/form-data"):
             return JSONResponse({"detail": "send the bundle as multipart/form-data in a field named file"},
                                 status_code=422)
+        body = await _read_capped(request, cap)
+        if body is None:
+            return too_big
         try:
-            form = await request.form(max_files=1, max_fields=4)
+            form = await _buffered(request, body).form(max_files=1, max_fields=4)
         except Exception:  # noqa: BLE001 - a malformed form is the client's error
             return JSONResponse({"detail": "the multipart form could not be read"}, status_code=422)
         try:
