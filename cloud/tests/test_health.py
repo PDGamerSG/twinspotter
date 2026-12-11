@@ -94,6 +94,16 @@ def test_fleet_counts_reasons_and_delivery(fleet):
     assert d["rate_7d"]["expected"] >= d["expected"]
 
 
+def test_degraded_reasons_count_only_degraded_homes(fleet):
+    """The Health page's Degraded tile explains its count by reason. A stale home also misses heartbeats, but it
+    is counted as stale, so it must not show up among the degraded homes' reasons."""
+    h = fleet_health(fleet, HealthSettings())
+    assert h["heartbeat_delivery"]["homes_below_min"] == 1  # home-gap, which is stale
+    by = h["degraded_reasons"]
+    assert by["witness_offline"] == 1 and by["cpu_over_budget"] == 1 and by["low_delivery"] == 0
+    assert set(by) == {"witness_offline", "cpu_over_budget", "mem_over_budget", "low_delivery"}
+
+
 def test_resources_against_budgets(fleet, monkeypatch):
     h = fleet_health(fleet, HealthSettings())
     res = h["resources"]

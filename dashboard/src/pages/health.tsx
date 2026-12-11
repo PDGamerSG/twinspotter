@@ -463,6 +463,16 @@ function ScriptedIssues({ issues }: { issues: ScriptedIssue[] }) {
   )
 }
 
+/** Why the degraded homes are degraded. Stale homes miss heartbeats too, but they have their own tile. */
+function degradedHint(d: FleetHealth): string {
+  const r = d.degraded_reasons
+  if (!r) {
+    return `${d.witnesses.homes_with_witness_offline} with a witness offline, ${d.resources.homes_over_budget} over budget`
+  }
+  const overBudget = (r.cpu_over_budget ?? 0) + (r.mem_over_budget ?? 0)
+  return `${r.witness_offline ?? 0} with a witness offline, ${overBudget} over budget, ${r.low_delivery ?? 0} missing heartbeats. A home can have more than one reason.`
+}
+
 export function HealthPage() {
   usePageTitle("Health")
   const clock = useFleetClock()
@@ -483,7 +493,7 @@ export function HealthPage() {
           label="Degraded"
           value={d.homes.degraded}
           tone="warning"
-          hint={`${d.witnesses.homes_with_witness_offline} with a witness offline, ${d.resources.homes_over_budget} over budget, ${d.heartbeat_delivery.homes_below_min} missing heartbeats`}
+          hint={degradedHint(d)}
         />
         <Tile
           label="Stale"

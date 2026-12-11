@@ -346,6 +346,11 @@ def fleet_health(
             "stale": sum(1 for r in rows if r["status"] == "stale"),
             "reporting": sum(1 for r in rows if r["status"] != "stale"),
         },
+        # degraded homes per reason (a home can have several); stale homes are counted apart, not here
+        "degraded_reasons": {
+            code: sum(1 for r in rows if r["status"] == "degraded" and any(x["code"] == code for x in r["reasons"]))
+            for code in sorted(DEGRADING, key=REASONS.index)
+        },
         "witnesses": {
             "online": sum(r["witnesses_online"] or 0 for r in rows if r["status"] != "stale"),
             "installed": sum(r["witnesses_installed"] or 0 for r in rows),

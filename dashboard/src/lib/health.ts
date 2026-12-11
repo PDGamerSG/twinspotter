@@ -104,6 +104,8 @@ export interface FleetHealth {
   settings: HealthSettings
   simulated_issues: ScriptedIssue[]
   homes: { total: number; healthy: number; degraded: number; stale: number; reporting: number }
+  /** Degraded homes per reason (a home can have several). Older APIs leave it out. */
+  degraded_reasons?: Partial<Record<"witness_offline" | "cpu_over_budget" | "mem_over_budget" | "low_delivery", number>>
   witnesses: { online: number; installed: number; homes_with_witness_offline: number }
   heartbeat_delivery: {
     window_hours: number
