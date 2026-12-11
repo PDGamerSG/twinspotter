@@ -1,6 +1,6 @@
 # One image: the fleet API also serves the built dashboard.
 
-FROM node:24-slim AS dashboard
+FROM node:25-slim AS dashboard
 WORKDIR /app/dashboard
 RUN npm install -g pnpm@10
 COPY dashboard/package.json dashboard/pnpm-lock.yaml ./
