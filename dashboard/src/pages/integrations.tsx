@@ -6,6 +6,7 @@ import { Link } from "react-router"
 import { toast } from "sonner"
 
 import { DeliveredLateBadge, fmtLag } from "@/components/delivery"
+import { VerifyBundleCard } from "@/components/evidence"
 import {
   ApiError,
   Eyebrow,
@@ -656,6 +657,7 @@ export function IntegrationsPage() {
         <WebhooksCard />
         <DeliveryLagCard />
       </div>
+      <VerifyBundleCard />
     </div>
   )
 }
