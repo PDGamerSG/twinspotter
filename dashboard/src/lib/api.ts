@@ -354,6 +354,9 @@ const BASE = import.meta.env.VITE_API_BASE ?? ""
 export const SESSION_HEADER = "X-TwinSpotter-Session"
 const SESSION_KEY = "twinspotter.session"
 
+// Used when the browser blocks storage: one id for the life of the page, so the session still holds together.
+let memorySessionId: string | null = null
+
 function sessionId(): string {
   try {
     let id = localStorage.getItem(SESSION_KEY)
@@ -363,7 +366,8 @@ function sessionId(): string {
     }
     return id
   } catch {
-    return "nostorage-" + Math.random().toString(36).slice(2, 14).padEnd(12, "0")
+    memorySessionId ??= "nostorage-" + Math.random().toString(36).slice(2, 14).padEnd(12, "0")
+    return memorySessionId
   }
 }
 
