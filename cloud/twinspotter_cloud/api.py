@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from . import __version__
+from . import config
 from .config import db_path
 from .contract import ContractError, parse_utc
 from .explain import explain_event
@@ -31,8 +33,19 @@ def _check_ts(name: str, value: str | None) -> None:
         raise HTTPException(422, f"{name}: {exc}") from None
 
 
-def create_app(store: Store | None = None) -> FastAPI:
+def create_app(
+    store: Store | None = None,
+    *,
+    read_only: bool | None = None,
+    static_dir: Path | None = None,
+) -> FastAPI:
+    """Build the API. `read_only` switches off HTTP ingest; `static_dir` serves the built dashboard.
+
+    Both default to the environment (TWINSPOTTER_READ_ONLY, TWINSPOTTER_STATIC_DIR).
+    """
     store = store or Store(db_path())
+    read_only = config.read_only() if read_only is None else read_only
+    static_dir = config.static_dir() if static_dir is None else static_dir
     q = Queries(store)
     app = FastAPI(
         title="TwinSpotter Fleet API",
@@ -58,6 +71,8 @@ def create_app(store: Store | None = None) -> FastAPI:
         Valid events are stored even when others in the same batch are rejected; each rejection is
         reported with its index in the batch and the contract errors.
         """
+        if read_only:
+            return JSONResponse({"detail": "this deployment is read-only; event ingest is switched off"}, status_code=403)
         try:
             body = json.loads(await request.body())
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -139,4 +154,21 @@ def create_app(store: Store | None = None) -> FastAPI:
     async def _contract_error(_: Request, exc: ContractError):
         return JSONResponse({"detail": exc.errors}, status_code=422)
 
+    if static_dir is not None:
+        _mount_site(app, Path(static_dir).resolve())
+
     return app
+
+
+def _mount_site(app: FastAPI, root: Path) -> None:
+    """Serve the built dashboard: real files as they are, any other non-API path as index.html."""
+    index = root / "index.html"
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def site(path: str):
+        if path == "v1" or path.startswith("v1/"):
+            raise HTTPException(404, "Not Found")
+        candidate = (root / path).resolve()
+        if path and candidate.is_file() and candidate.is_relative_to(root):
+            return FileResponse(candidate)
+        return FileResponse(index)
