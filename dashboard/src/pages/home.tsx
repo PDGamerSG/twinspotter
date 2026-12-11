@@ -4,6 +4,7 @@ import { CheckmarkCircle02Icon, MinusSignIcon, Wifi01Icon, WifiError01Icon } fro
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router"
 
 import { useFleetClock } from "@/components/app-shell"
+import { DeliveredLateBadge } from "@/components/delivery"
 import { ApiError, Eyebrow, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
 import { AllowlistCard, TriageActions, TriageBadge } from "@/components/triage"
 import { MigrationWhatIfCard } from "@/components/migration-whatif"
@@ -210,6 +211,7 @@ function IncidentTimeline({
                 <span className="font-semibold">{incidentLabel(i)}</span>
                 <KindBadge kind={i.kind} />
                 {i.escalated ? <Badge variant="critical">Escalated to alarm</Badge> : null}
+                <DeliveredLateBadge item={i} />
                 <TriageBadge incident={i} />
                 <span className="ml-auto font-mono text-muted-foreground">score {pct(i.score)}</span>
               </span>
