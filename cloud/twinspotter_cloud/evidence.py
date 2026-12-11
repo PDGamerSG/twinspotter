@@ -38,7 +38,7 @@ import time
 import zipfile
 from typing import Any, Callable
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 
 from . import __version__, config, delivery, export
@@ -49,6 +49,7 @@ from .health import RATE, TIERS, POSTURE_SOURCE, tier_of
 from .household import GlobalPrompts
 from .privacy import FIELDS
 from .queries import Queries
+from .read_limits import per_client_limit
 from .store import Store
 
 log = logging.getLogger("twinspotter.evidence")
@@ -479,8 +480,10 @@ def build_router(
     session_scoped: bool = False,
     replay: Any | None = None,
 ) -> APIRouter:
-    """Bundle routes. TWINSPOTTER_BUNDLE_PER_MINUTE limits verify uploads per client (default 20)."""
+    """Bundle routes. TWINSPOTTER_BUNDLE_PER_MINUTE limits verify uploads per client (default 20); the three reads
+    (bundle, manifest, contents) share TWINSPOTTER_BUNDLE_READ_PER_MINUTE (default 60, see `read_limits.py`)."""
     router = APIRouter()
+    read_limit = Depends(per_client_limit("BUNDLE_READ", "bundle reads"))
     simulated = replay is not None
     per_minute = config.env_int("TWINSPOTTER_BUNDLE_PER_MINUTE", 20, minimum=1)
     limiter = RateLimiter(per_minute)
@@ -492,7 +495,7 @@ def build_router(
     def err(exc: BundleError) -> JSONResponse:
         return JSONResponse({"detail": exc.detail}, status_code=exc.status)
 
-    @router.get("/v1/incidents/{event_id}/bundle")
+    @router.get("/v1/incidents/{event_id}/bundle", dependencies=[read_limit])
     def incident_bundle(request: Request, event_id: str):
         """One incident as a ZIP: event.json (as ingested), explanation.en.json, evidence.json, context.json,
         ocsf.json and MANIFEST.json (SHA-256 of every file and of the manifest; HMAC-signed when
@@ -511,7 +514,7 @@ def build_router(
             },
         )
 
-    @router.get("/v1/incidents/{event_id}/bundle/manifest")
+    @router.get("/v1/incidents/{event_id}/bundle/manifest", dependencies=[read_limit])
     def incident_bundle_manifest(request: Request, event_id: str):
         """The bundle's MANIFEST.json alone: files with SHA-256 and length, bundle_sha256 and signature status."""
         try:
@@ -519,7 +522,7 @@ def build_router(
         except BundleError as exc:
             return err(exc)
 
-    @router.get("/v1/incidents/{event_id}/bundle/contents")
+    @router.get("/v1/incidents/{event_id}/bundle/contents", dependencies=[read_limit])
     def incident_bundle_contents(request: Request, event_id: str):
         """The manifest and every file of the bundle parsed as JSON (what the printable case report shows)."""
         try:

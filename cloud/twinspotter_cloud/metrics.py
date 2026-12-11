@@ -27,7 +27,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import Response
 
 from . import __version__, delivery
@@ -35,6 +35,7 @@ from .contract import EVENT_TYPES, INCIDENT_TYPES, SEVERITIES
 from .health import DEGRADING, REASONS, TIERS, HealthSettings, fleet_health
 from .household_text import ANSWERS
 from .queries import STATUS_RANK, Queries
+from .read_limits import per_client_limit
 from .store import Store
 from .triage import STATES
 
@@ -259,10 +260,12 @@ def collect(
 def build_router(
     store: Store, replay: Any | None = None, webhooks: Callable[[], Any | None] = lambda: None
 ) -> APIRouter:
-    """`GET /metrics`. `webhooks` returns the app's WebhookRouter (or None) when scraped."""
+    """`GET /metrics`. `webhooks` returns the app's WebhookRouter (or None) when scraped. Limited per client
+    (TWINSPOTTER_METRICS_PER_MINUTE, default 60, see `read_limits.py`)."""
     router = APIRouter()
+    limit = Depends(per_client_limit("METRICS", "scrapes"))
 
-    @router.get("/metrics", include_in_schema=False)
+    @router.get("/metrics", include_in_schema=False, dependencies=[limit])
     def metrics() -> Response:
         body = render(collect(store, replay=replay, webhooks=webhooks()))
         return Response(body, media_type=CONTENT_TYPE, headers={"Cache-Control": "no-store"})
