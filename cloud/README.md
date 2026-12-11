@@ -314,12 +314,22 @@ assistant or translation, which only read the event data.
 | `TWINSPOTTER_BUNDLE_READ_PER_MINUTE` | `60` | Evidence bundle, manifest and contents reads together, per client address per minute |
 | `TWINSPOTTER_METRICS_PER_MINUTE` | `60` | `GET /metrics` scrapes per client address per minute |
 
+### Which client a limit counts
+
+Every per-client limit (assistant, triage, household, privacy, MCP, bundle check and the public
+reads below) keys on `client_key()` in `assistant.py`. If `TWINSPOTTER_CLIENT_IP_HEADER` names a
+header that the edge proxy sets and overwrites, that header is the client; `render.yaml` sets it to
+`cf-connecting-ip`, because Render's edge is Cloudflare. Without it, the last `X-Forwarded-For`
+entry is used, else the peer address. Measured on the live demo before this setting: the last
+`X-Forwarded-For` entry is a proxy address that changes between requests, so 35 quick requests to a
+30-a-minute route got a single 429; the limits counted proxies, not visitors. Set the variable only
+behind a proxy that overwrites the header, since a client can send any header it likes.
+
 ### Limits on public reads
 
 Search, the buildings view, the weekly report, the evidence bundle reads and `/metrics` each
 read the whole store on every request, so each has its own one-minute window per client
-address (`read_limits.py`, the same limiter as triage and the household routes; behind Render
-the client is the last `X-Forwarded-For` entry). Above it the answer is 429 with `Retry-After`
+address (`read_limits.py`, the same limiter as triage and the household routes). Above it the answer is 429 with `Retry-After`
 and `{"detail": "at most N … per minute per client; retry in S s"}`. A 404 counts too, so
 probing ids does not get around it.
 

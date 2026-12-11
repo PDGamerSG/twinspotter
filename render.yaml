@@ -15,6 +15,8 @@ services:
         value: "1"
       - key: TWINSPOTTER_REPLAY_FILE
         value: /app/data/showcase_events.jsonl
+      - key: TWINSPOTTER_CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: ANTHROPIC_API_KEY
         sync: false
       - key: SARVAM_API_KEY
