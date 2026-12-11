@@ -1,6 +1,6 @@
 """MCP server for operator agents: stdio, and streamable HTTP at /mcp inside the Fleet API.
 
-Exposes the Fleet queries as eleven read-only tools (incident triage state and each home's allowlist are
+Exposes the Fleet queries as twelve read-only tools (incident triage state and each home's allowlist are
 read here too; triage is written only through the HTTP API). The operator assistant
 (`assistant.py`) uses the same tools in-process, so both share one definition. Run with:
 
@@ -202,6 +202,8 @@ def build_server(store: Store) -> MCPServer:
     register_mcp_tools(mcp, store)
     from .household import register_mcp_tools as household_tools  # household answer state, read-only
     household_tools(mcp, store)
+    from .search import register_mcp_tools as search_tools  # fleet-wide search, read-only
+    search_tools(mcp, store)
     return mcp
 
 
