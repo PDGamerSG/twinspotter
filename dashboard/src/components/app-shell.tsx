@@ -1,16 +1,12 @@
 import * as React from "react"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { Moon02Icon, Sun03Icon } from "@hugeicons/core-free-icons"
 import { Link, Outlet, useLocation } from "react-router"
 
 import { AssistantPanel } from "@/components/assistant-panel"
-import { useTheme } from "@/components/theme-provider"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { Separator } from "@/components/ui/separator"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Brand } from "@/components/brand"
+import { LiveDataProvider, LiveIndicator } from "@/components/live"
 import { useApi, type AssistantStatus, type FleetSummary } from "@/lib/api"
 import { fmtTime } from "@/lib/format"
+import { cn } from "@/lib/utils"
 
 export const FleetClockContext = React.createContext<string | null>(null)
 export const useFleetClock = () => React.useContext(FleetClockContext)
@@ -21,89 +17,75 @@ const NAV = [
   { to: "/campaigns", label: "Campaigns", match: "/campaigns" },
 ]
 
-function Mark() {
+function Nav() {
+  const { pathname } = useLocation()
   return (
-    <svg viewBox="0 0 32 32" aria-hidden className="size-6">
-      <rect width="32" height="32" rx="4" className="fill-primary" />
-      <circle cx="12" cy="16" r="4.5" fill="none" strokeWidth="2.2" className="stroke-primary-foreground" />
-      <circle cx="20" cy="16" r="4.5" fill="none" strokeWidth="2.2" className="stroke-primary-foreground/60" />
-    </svg>
-  )
-}
-
-function ThemeToggle() {
-  const { theme, setTheme } = useTheme()
-  const dark =
-    theme === "dark" || (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button variant="ghost" size="icon" aria-label="Toggle colour theme" onClick={() => setTheme(dark ? "light" : "dark")} />
-        }
-      >
-        <HugeiconsIcon icon={dark ? Sun03Icon : Moon02Icon} strokeWidth={2} />
-      </TooltipTrigger>
-      <TooltipContent>Switch to {dark ? "light" : "dark"} mode (D)</TooltipContent>
-    </Tooltip>
+    <nav aria-label="Dashboard" className="flex items-center gap-0.5 rounded-full bg-secondary p-0.5">
+      {NAV.map((n) => {
+        const active = pathname.startsWith(n.match)
+        return (
+          <Link
+            key={n.to}
+            to={n.to}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "inline-flex h-8 items-center rounded-full px-3.5 text-[13px] font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50",
+              active
+                ? "bg-card text-foreground shadow-[0_1px_2px_oklch(0_0_0/10%)]"
+                : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {n.label}
+          </Link>
+        )
+      })}
+    </nav>
   )
 }
 
 export function AppShell() {
-  const { pathname } = useLocation()
-  const summary = useApi<FleetSummary>("/v1/fleet/summary")
+  const summary = useApi<FleetSummary>("/v1/fleet/summary", { live: true })
   const assistant = useApi<AssistantStatus>("/v1/assistant/status")
   const clock = summary.data?.fleet_clock ?? null
 
   return (
     <FleetClockContext.Provider value={clock}>
-      <div className="flex min-h-svh flex-col">
-        <header className="sticky top-0 z-20 border-b bg-background/95 backdrop-blur">
-          <div className="mx-auto flex h-12 max-w-[1560px] items-center gap-4 px-6">
-            <Link to="/fleet" className="flex items-center gap-2">
-              <Mark />
-              <span className="text-sm font-semibold tracking-tight">TwinSpotter</span>
-              <span className="text-sm text-muted-foreground">Fleet</span>
-            </Link>
-            <Separator orientation="vertical" className="h-5" />
-            <nav className="flex items-center gap-1">
-              {NAV.map((n) => {
-                const active = pathname.startsWith(n.match)
-                return (
-                  <Button
-                    key={n.to}
-                    size="sm"
-                    variant={active ? "secondary" : "ghost"}
-                    nativeButton={false}
-                    render={<Link to={n.to} aria-current={active ? "page" : undefined} />}
-                  >
-                    {n.label}
-                  </Button>
-                )
-              })}
-            </nav>
-            <div className="ml-auto flex items-center gap-3">
-              {assistant.data?.enabled ? <AssistantPanel status={assistant.data} /> : null}
-              <Badge variant="outline" className="font-mono uppercase tracking-wide">
-                Simulated data
-              </Badge>
-              <span className="text-xs text-muted-foreground">
+      <LiveDataProvider>
+        <div className="flex min-h-svh flex-col">
+          <header className="sticky top-0 z-20 bg-background/85 backdrop-blur-md">
+            <div className="mx-auto flex max-w-[1480px] flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
+              <Brand to="/" suffix="Fleet" />
+              <div className="order-3 w-full sm:order-none sm:w-auto">
+                <Nav />
+              </div>
+              <div className="ml-auto flex items-center gap-2">
+                <LiveIndicator className="hidden sm:inline-flex" />
+                <span
+                  className="inline-flex h-7 items-center rounded-full border border-dashed border-foreground/30 px-3 text-[12px] font-medium whitespace-nowrap"
+                  title="Every home, event and device on this dashboard is simulated. No radio hardware."
+                >
+                  Simulated data
+                </span>
+                {assistant.data?.enabled ? <AssistantPanel status={assistant.data} /> : null}
+              </div>
+            </div>
+          </header>
+          <main id="main" className="mx-auto w-full max-w-[1480px] flex-1 px-4 pt-2 pb-8 sm:px-6">
+            <Outlet />
+          </main>
+          <footer>
+            <div className="mx-auto flex max-w-[1480px] flex-wrap items-center justify-between gap-2 px-4 py-5 text-[12px] text-muted-foreground sm:px-6">
+              <span>
+                All events come from simulated homes, not from radio hardware. Times are UTC. "Open" and "active" are
+                counted over the {summary.data?.open_window_hours ?? 24} h before the fleet clock (newest event received).
+              </span>
+              <span className="whitespace-nowrap">
                 Fleet clock <span className="font-mono text-foreground">{fmtTime(clock)} UTC</span>
               </span>
-              <ThemeToggle />
             </div>
-          </div>
-        </header>
-        <main className="mx-auto w-full max-w-[1560px] flex-1 px-6 py-5">
-          <Outlet />
-        </main>
-        <footer className="border-t">
-          <div className="mx-auto max-w-[1560px] px-6 py-3 text-[0.625rem] text-muted-foreground">
-            All events shown come from simulated homes, not from radio hardware. Times are UTC. "Open" and "active"
-            are counted over the {summary.data?.open_window_hours ?? 24} h before the fleet clock (newest event received).
-          </div>
-        </footer>
-      </div>
+          </footer>
+        </div>
+      </LiveDataProvider>
     </FleetClockContext.Provider>
   )
 }

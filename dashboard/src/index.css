@@ -1,11 +1,9 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource/ibm-plex-sans/400.css";
-@import "@fontsource/ibm-plex-sans/500.css";
-@import "@fontsource/ibm-plex-sans/600.css";
-@import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource-variable/nunito/wght.css";
+@import "@fontsource-variable/geist/wght.css";
+@import "@fontsource-variable/geist-mono/wght.css";
 @import "@fontsource/ibm-plex-sans-devanagari/400.css";
 @import "@fontsource/ibm-plex-sans-devanagari/500.css";
 @import "@fontsource/noto-sans-tamil/400.css";
@@ -14,18 +12,20 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * TwinSpotter Fleet theme.
- * Palette: cool slate neutrals (hue 250) with a petrol-blue "signal" primary,
- * and three operational status colours (critical red, warning amber, ok green).
- * Type: IBM Plex Sans for UI, IBM Plex Mono for identifiers and figures,
- * IBM Plex Sans Devanagari and Noto Sans Tamil for Hindi and Tamil text.
- * Radius: 4px, hard-edged, as in an operations console.
+ * TwinSpotter theme.
+ * Canvas: warm light grey with white rounded panels. Ink: near black; secondary text mid grey.
+ * One accent (signal blue) for witness range, selection and focus. Status colours carry meaning only:
+ * critical red (alarm), warning amber, ok green. A notice ("To confirm") stays neutral and dashed.
+ * Type: Nunito 800-900 for headings and big numbers, Geist for interface text, Geist Mono for
+ * identifiers, IBM Plex Sans Devanagari and Noto Sans Tamil for Hindi and Tamil text.
+ * Radius: large on panels (24 px), pills on buttons, tabs and badges.
  */
 
 @theme inline {
-    --font-heading: var(--font-sans);
-    --font-sans: "IBM Plex Sans", "IBM Plex Sans Devanagari", "Noto Sans Tamil", ui-sans-serif, system-ui, sans-serif;
-    --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", monospace;
+    --font-heading: "Nunito Variable", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+    --font-display: "Nunito Variable", ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+    --font-sans: "Geist Variable", "IBM Plex Sans Devanagari", "Noto Sans Tamil", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "Geist Mono Variable", ui-monospace, "SFMono-Regular", monospace;
     --color-critical: var(--critical);
     --color-warning: var(--warning);
     --color-ok: var(--ok);
@@ -61,102 +61,79 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    --radius-sm: 2px;
-    --radius-md: 3px;
-    --radius-lg: var(--radius);
-    --radius-xl: 6px;
-    --radius-2xl: 8px;
-    --radius-3xl: 10px;
-    --radius-4xl: 12px;
+    --radius-sm: 8px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --radius-xl: 18px;
+    --radius-2xl: 22px;
+    --radius-3xl: 26px;
+    --radius-4xl: 32px;
 }
 
 :root {
-    --radius: 4px;
-    --background: oklch(0.975 0.004 250);
-    --foreground: oklch(0.22 0.025 255);
+    --radius: 14px;
+    --background: oklch(0.948 0.002 85);
+    --foreground: oklch(0.17 0.003 85);
     --card: oklch(1 0 0);
-    --card-foreground: oklch(0.22 0.025 255);
+    --card-foreground: oklch(0.17 0.003 85);
     --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.22 0.025 255);
-    --primary: oklch(0.48 0.105 232);
-    --primary-foreground: oklch(0.985 0.004 230);
-    --secondary: oklch(0.945 0.008 250);
-    --secondary-foreground: oklch(0.28 0.03 255);
-    --muted: oklch(0.945 0.008 250);
-    --muted-foreground: oklch(0.5 0.02 255);
-    --accent: oklch(0.935 0.02 232);
-    --accent-foreground: oklch(0.3 0.06 240);
-    --destructive: oklch(0.56 0.2 27);
-    --border: oklch(0.9 0.008 250);
-    --input: oklch(0.88 0.01 250);
-    --ring: oklch(0.6 0.1 232);
-    --signal: oklch(0.48 0.105 232);
-    --critical: oklch(0.56 0.2 27);
-    --warning: oklch(0.68 0.15 65);
-    --ok: oklch(0.56 0.12 158);
-    /* sequential petrol ramp, light to dark */
-    --chart-1: oklch(0.86 0.045 228);
-    --chart-2: oklch(0.74 0.075 230);
-    --chart-3: oklch(0.62 0.095 232);
-    --chart-4: oklch(0.5 0.1 234);
-    --chart-5: oklch(0.38 0.085 238);
-    --sidebar: oklch(0.96 0.006 250);
-    --sidebar-foreground: oklch(0.22 0.025 255);
-    --sidebar-primary: oklch(0.48 0.105 232);
-    --sidebar-primary-foreground: oklch(0.985 0.004 230);
-    --sidebar-accent: oklch(0.935 0.02 232);
-    --sidebar-accent-foreground: oklch(0.3 0.06 240);
-    --sidebar-border: oklch(0.9 0.008 250);
-    --sidebar-ring: oklch(0.6 0.1 232);
-}
-
-.dark {
-    --background: oklch(0.165 0.018 255);
-    --foreground: oklch(0.93 0.008 250);
-    --card: oklch(0.205 0.02 255);
-    --card-foreground: oklch(0.93 0.008 250);
-    --popover: oklch(0.225 0.02 255);
-    --popover-foreground: oklch(0.93 0.008 250);
-    --primary: oklch(0.76 0.11 215);
-    --primary-foreground: oklch(0.18 0.03 240);
-    --secondary: oklch(0.26 0.022 255);
-    --secondary-foreground: oklch(0.93 0.008 250);
-    --muted: oklch(0.26 0.022 255);
-    --muted-foreground: oklch(0.7 0.02 250);
-    --accent: oklch(0.29 0.04 235);
-    --accent-foreground: oklch(0.93 0.008 250);
-    --destructive: oklch(0.68 0.18 25);
-    --border: oklch(1 0 0 / 9%);
-    --input: oklch(1 0 0 / 14%);
-    --ring: oklch(0.6 0.1 220);
-    --signal: oklch(0.76 0.11 215);
-    --critical: oklch(0.68 0.18 25);
-    --warning: oklch(0.8 0.14 75);
-    --ok: oklch(0.72 0.13 158);
-    --chart-1: oklch(0.38 0.07 235);
-    --chart-2: oklch(0.5 0.09 230);
-    --chart-3: oklch(0.62 0.1 224);
-    --chart-4: oklch(0.72 0.11 218);
-    --chart-5: oklch(0.83 0.09 212);
-    --sidebar: oklch(0.19 0.02 255);
-    --sidebar-foreground: oklch(0.93 0.008 250);
-    --sidebar-primary: oklch(0.76 0.11 215);
-    --sidebar-primary-foreground: oklch(0.18 0.03 240);
-    --sidebar-accent: oklch(0.29 0.04 235);
-    --sidebar-accent-foreground: oklch(0.93 0.008 250);
-    --sidebar-border: oklch(1 0 0 / 9%);
-    --sidebar-ring: oklch(0.6 0.1 220);
+    --popover-foreground: oklch(0.17 0.003 85);
+    --primary: oklch(0.17 0.003 85);
+    --primary-foreground: oklch(0.99 0 0);
+    --secondary: oklch(0 0 0 / 6%);
+    --secondary-foreground: oklch(0.17 0.003 85);
+    --muted: oklch(0.965 0.002 85);
+    --muted-foreground: oklch(0.52 0.006 85);
+    --accent: oklch(0.955 0.02 255);
+    --accent-foreground: oklch(0.3 0.08 258);
+    --destructive: oklch(0.57 0.21 27);
+    --border: oklch(0 0 0 / 8%);
+    --input: oklch(0 0 0 / 11%);
+    --ring: oklch(0.6 0.17 256);
+    --signal: oklch(0.58 0.19 257);
+    --critical: oklch(0.57 0.21 27);
+    --warning: oklch(0.72 0.15 68);
+    --ok: oklch(0.58 0.13 155);
+    /* sequential ramp in the accent hue, light to dark */
+    --chart-1: oklch(0.88 0.05 256);
+    --chart-2: oklch(0.78 0.1 256);
+    --chart-3: oklch(0.67 0.15 257);
+    --chart-4: oklch(0.56 0.18 258);
+    --chart-5: oklch(0.42 0.15 262);
+    --sidebar: oklch(0.97 0.002 85);
+    --sidebar-foreground: oklch(0.17 0.003 85);
+    --sidebar-primary: oklch(0.17 0.003 85);
+    --sidebar-primary-foreground: oklch(0.99 0 0);
+    --sidebar-accent: oklch(0 0 0 / 6%);
+    --sidebar-accent-foreground: oklch(0.17 0.003 85);
+    --sidebar-border: oklch(0 0 0 / 8%);
+    --sidebar-ring: oklch(0.6 0.17 256);
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
-  body {
-    @apply bg-background text-foreground antialiased;
-    font-feature-settings: "tnum" 1;
-  }
   html {
     @apply font-sans;
+    color-scheme: light;
   }
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-weight: 450;
+    font-feature-settings: "tnum" 1;
+  }
+  h1, h2, h3 {
+    font-family: var(--font-display);
+  }
+}
+
+@utility font-display {
+  font-family: var(--font-display);
+  font-weight: 850;
+  letter-spacing: -0.035em;
+}
+
+@utility panel {
+  @apply rounded-3xl bg-card text-card-foreground;
 }

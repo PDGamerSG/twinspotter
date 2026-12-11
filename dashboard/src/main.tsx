@@ -4,17 +4,19 @@ import { BrowserRouter } from "react-router"
 
 import "./index.css"
 import App from "./App.tsx"
-import { ThemeProvider } from "@/components/theme-provider.tsx"
+import { LiveProvider } from "@/components/live"
+import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <ThemeProvider defaultTheme="light">
+    <LiveProvider>
       <TooltipProvider>
         <BrowserRouter>
           <App />
+          <Toaster position="bottom-right" />
         </BrowserRouter>
       </TooltipProvider>
-    </ThemeProvider>
+    </LiveProvider>
   </StrictMode>
 )

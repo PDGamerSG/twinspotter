@@ -4,7 +4,15 @@ import { CheckmarkCircle02Icon, MinusSignIcon, Wifi01Icon, WifiError01Icon } fro
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router"
 
 import { useFleetClock } from "@/components/app-shell"
-import { ApiError, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
+import { ApiError, Eyebrow, KindBadge, Mono, PageSkeleton, StatusBadge, VerdictBadge } from "@/components/status"
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from "@/components/ui/combobox"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -27,7 +35,9 @@ import {
   type Lang,
 } from "@/lib/api"
 import { ACTION_LABEL, CAP_LABEL, CHECK_LABEL, STATUS_ORDER, ago, fmtTime, fmtTimeSec, incidentLabel, pct } from "@/lib/format"
+import { usePageTitle } from "@/lib/use-page-title"
 import { cn } from "@/lib/utils"
+
 const LANGS: { value: Lang; label: string }[] = [
   { value: "en", label: "English" },
   { value: "hi", label: "हिन्दी" },
@@ -35,6 +45,7 @@ const LANGS: { value: Lang; label: string }[] = [
 ]
 
 export function HomeIndex() {
+  usePageTitle("Home")
   const homes = useApi<{ homes: HomeRow[] }>("/v1/homes")
   if (homes.error) return <ApiError error={homes.error} />
   if (!homes.data) return <PageSkeleton />
@@ -47,34 +58,53 @@ export function HomeIndex() {
   return first ? <Navigate to={`/homes/${first.home_id}`} replace /> : <Navigate to="/fleet" replace />
 }
 
+/** Search by home or building; type to filter, arrow keys to move, Enter to open. */
 function HomePicker({ homeId }: { homeId: string }) {
   const navigate = useNavigate()
   const homes = useApi<{ homes: HomeRow[] }>("/v1/homes")
-  const items = (homes.data?.homes ?? []).map((h) => ({ value: h.home_id, label: h.home_id }))
+  const items = React.useMemo(
+    () => [...(homes.data?.homes ?? [])].sort((a, b) => a.home_id.localeCompare(b.home_id)),
+    [homes.data]
+  )
+  const selected = items.find((h) => h.home_id === homeId) ?? null
   return (
-    <Select items={items} value={homeId} onValueChange={(v) => v && navigate(`/homes/${v}`)}>
-      <SelectTrigger className="w-44 font-mono" aria-label="Choose a home">
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectGroup>
-          {(homes.data?.homes ?? []).map((h) => (
-            <SelectItem key={h.home_id} value={h.home_id}>
+    <Combobox
+      items={items}
+      value={selected}
+      onValueChange={(h) => h && navigate(`/homes/${h.home_id}`)}
+      itemToStringLabel={(h) => h.home_id}
+      isItemEqualToValue={(a, b) => a.home_id === b.home_id}
+      filter={(h, q) => {
+        const t = q.trim().toLowerCase()
+        return !t || h.home_id.toLowerCase().includes(t) || (h.building_id ?? "stand-alone").toLowerCase().includes(t)
+      }}
+    >
+      <ComboboxInput
+        placeholder="Search home or building"
+        aria-label="Choose a home: search by home or building"
+        className="w-full font-mono sm:w-64"
+      />
+      <ComboboxContent className="min-w-80">
+        <ComboboxEmpty>No home matches.</ComboboxEmpty>
+        <ComboboxList>
+          {(h: HomeRow) => (
+            <ComboboxItem key={h.home_id} value={h} className="whitespace-nowrap">
               <span className="font-mono">{h.home_id}</span>
               <span className="text-muted-foreground">{h.building_id ?? "stand-alone"}</span>
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
+              {h.status !== "ok" && h.status !== "info" ? <StatusBadge status={h.status} className="mr-5 ml-auto" /> : null}
+            </ComboboxItem>
+          )}
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   )
 }
 
 function Stat({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex flex-col gap-0.5">
-      <span className="text-[0.625rem] uppercase tracking-wide text-muted-foreground">{label}</span>
-      <span className="font-mono text-sm">{children}</span>
+    <div className="flex flex-col gap-1">
+      <Eyebrow>{label}</Eyebrow>
+      <span className="font-mono text-[14px]">{children}</span>
     </div>
   )
 }
@@ -86,12 +116,19 @@ function HomeHeader({ home }: { home: HomeDetail }) {
   const onlyNotices = home.incidents.every((i) => i.kind === "notice")
   const campaignVariant = onlyNotices && !home.notice_in_confirmed_campaign ? "notice" : "critical"
   return (
-    <Card size="sm">
-      <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-3">
-        <div className="flex items-center gap-3">
-          <HomePicker homeId={home.home_id} />
-          <StatusBadge status={home.status} className="h-6 px-2 text-xs" />
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 pt-4">
+        <div className="flex flex-col gap-2">
+          <Eyebrow>{home.building_id ? `Building ${home.building_id}` : "Stand-alone home"} · simulated</Eyebrow>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="font-display text-[34px] leading-none sm:text-[44px]">{home.home_id}</h1>
+            <StatusBadge status={home.status} className="h-7 px-3 text-[12.5px]" />
+          </div>
         </div>
+        <HomePicker homeId={home.home_id} />
+      </div>
+    <Card size="sm">
+      <CardContent className="flex flex-wrap items-center gap-x-8 gap-y-4">
         <Stat label="Building">{home.building_id ?? "stand-alone"}</Stat>
         <Stat label="Open / all incidents">
           {home.open_incidents} / {home.incident_count - home.notice_count}
@@ -108,7 +145,7 @@ function HomeHeader({ home }: { home: HomeDetail }) {
         <Stat label="Frames (last heartbeat)">{hb ? hb.frames_processed.toLocaleString("en-US") : "—"}</Stat>
         <Stat label="CPU / memory">{hb ? `${hb.cpu_pct}% / ${hb.mem_mb} MB` : "—"}</Stat>
         <Stat label="Last report">{ago(home.last_seen, clock)}</Stat>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 xl:ml-auto">
           {home.campaign_ids.map((c) => (
             <Badge key={c} variant={campaignVariant} render={<Link to={`/campaigns#${c}`} />}>
               {campaignVariant === "notice" ? "Same transmitter as campaign" : "Part of campaign"}{" "}
@@ -118,6 +155,7 @@ function HomeHeader({ home }: { home: HomeDetail }) {
         </div>
       </CardContent>
     </Card>
+    </div>
   )
 }
 
@@ -141,37 +179,37 @@ function IncidentTimeline({
             onClick={() => onSelect(i.event_id)}
             aria-pressed={active}
             className={cn(
-              "grid grid-cols-[4.5rem_1rem_1fr] gap-x-2 rounded-md px-2 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-              active ? "bg-accent" : "hover:bg-muted/60"
+              "grid grid-cols-[4.5rem_1rem_1fr] gap-x-2 rounded-2xl px-2.5 py-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              active ? "bg-accent" : "hover:bg-muted"
             )}
           >
-            <span className="flex flex-col font-mono text-[0.6875rem]">
+            <span className="flex flex-col font-mono text-[12px]">
               <span>{fmtTimeSec(i.ts)}</span>
               <span className="text-muted-foreground">{fmtTime(i.ts).split(" ").slice(0, 2).join(" ")}</span>
             </span>
             <span className="relative flex justify-center">
               <span
                 className={cn(
-                  "mt-1 size-2.5 rounded-full ring-2 ring-background",
+                  "mt-1 size-2.5 rounded-full ring-2 ring-card",
                   i.kind === "alarm"
                     ? "bg-critical"
                     : i.kind === "warning"
                       ? "bg-warning"
                       : i.kind === "notice"
-                        ? "border border-dashed border-muted-foreground bg-background"
-                        : "bg-signal"
+                        ? "border-[1.5px] border-dashed border-foreground/60 bg-card"
+                        : "bg-foreground/30"
                 )}
               />
               {idx < incidents.length - 1 ? <span className="absolute top-4 bottom-[-0.75rem] w-px bg-border" /> : null}
             </span>
             <span className="flex min-w-0 flex-col gap-1">
-              <span className="flex items-center gap-2">
-                <span className="font-medium">{incidentLabel(i)}</span>
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold">{incidentLabel(i)}</span>
                 <KindBadge kind={i.kind} />
                 {i.escalated ? <Badge variant="critical">Escalated to alarm</Badge> : null}
                 <span className="ml-auto font-mono text-muted-foreground">score {pct(i.score)}</span>
               </span>
-              <span className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.6875rem] text-muted-foreground">
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
                 <span>"{i.ssid}"</span>
                 <Mono>{i.subject_bssid}</Mono>
                 {i.bssid_cloned ? <Badge variant="critical">BSSID cloned</Badge> : <Badge variant="outline">Different BSSID</Badge>}
@@ -203,20 +241,20 @@ function WitnessRoster({ incident, known }: { incident: Incident; known: string[
           <div
             key={w}
             className={cn(
-              "flex items-center gap-1.5 rounded-md border px-2 py-1",
-              h ? "border-signal/40 bg-signal/8" : "border-dashed text-muted-foreground"
+              "flex items-center gap-1.5 rounded-full border px-3 py-1.5",
+              h ? "border-transparent bg-signal/10 text-foreground" : "border-dashed border-foreground/20 text-muted-foreground"
             )}
           >
-            <HugeiconsIcon icon={h ? Wifi01Icon : WifiError01Icon} strokeWidth={2} className="size-3.5" />
+            <HugeiconsIcon icon={h ? Wifi01Icon : WifiError01Icon} strokeWidth={2} className={cn("size-3.5", h && "text-signal")} />
             <span className="font-mono">{w}</span>
-            <span className="text-[0.625rem]">{h ? "heard it" : "did not hear it"}</span>
+            <span className="text-[12px] text-muted-foreground">{h ? "heard it" : "did not hear it"}</span>
           </div>
         )
       })}
       {Array.from({ length: unnamed }).map((_, k) => (
-        <div key={k} className="flex items-center gap-1.5 rounded-md border border-dashed px-2 py-1 text-muted-foreground">
+        <div key={k} className="flex items-center gap-1.5 rounded-full border border-dashed border-foreground/20 px-3 py-1.5 text-muted-foreground">
           <HugeiconsIcon icon={WifiError01Icon} strokeWidth={2} className="size-3.5" />
-          <span className="text-[0.625rem]">other witness, did not hear it</span>
+          <span className="text-[12px]">other witness, did not hear it</span>
         </div>
       ))}
     </div>
@@ -247,7 +285,7 @@ function EvidenceTable({ evidence, notice }: { evidence: Evidence[]; notice: boo
               <TableCell className="align-top">
                 <div className="flex flex-col">
                   <span>{CHECK_LABEL[e.check] ?? e.check}</span>
-                  <Mono className="text-[0.625rem] text-muted-foreground">{e.check}</Mono>
+                  <Mono className="text-[11px] text-muted-foreground">{e.check}</Mono>
                 </div>
               </TableCell>
               <TableCell className={cn("align-top font-mono whitespace-normal", notice ? "text-foreground" : "text-critical")}>
@@ -277,18 +315,16 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
   const isTemplate = LANGS.some((l) => l.value === lang)
   const e = ex.data
   return (
-    <Card className="col-span-5 self-start">
+    <Card className="self-start xl:col-span-5">
       <CardHeader>
         <CardTitle>Plain-language explanation</CardTitle>
         <CardDescription>
           Built from this event's own fields with fixed templates. {label}
         </CardDescription>
-        <CardAction>
-          <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 pt-2">
             <ToggleGroup
-              variant="outline"
               size="sm"
-              spacing={0}
+             
               value={isTemplate ? [lang] : []}
               onValueChange={(v) => v[0] && setLang(v[0] as Lang)}
               aria-label="Explanation language"
@@ -320,8 +356,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
                 </SelectContent>
               </Select>
             ) : null}
-          </div>
-        </CardAction>
+        </div>
       </CardHeader>
       <CardContent>
         {!eventId ? (
@@ -335,15 +370,15 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
             <Skeleton className="h-16" />
           </div>
         ) : (
-          <div lang={e.lang} className="flex flex-col gap-3 text-[0.8125rem] leading-relaxed">
+          <div lang={e.lang} className="flex flex-col gap-3.5 text-[14px] leading-relaxed">
             {e.translation_withheld ? (
               <Alert lang="en">
                 <AlertTitle>Translation withheld, showing English</AlertTitle>
                 <AlertDescription>{e.withheld_reason}</AlertDescription>
               </Alert>
             ) : null}
-            <div className="flex items-center gap-2">
-              <span className="text-base font-semibold">{e.title}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-display text-[20px] leading-tight">{e.title}</span>
               {e.kind ? <KindBadge kind={e.kind} /> : <StatusBadge status={e.severity} />}
               {e.source === "machine_translation" ? (
                 <Badge variant="outline" lang="en">
@@ -355,7 +390,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
             <Section heading="What it means">{e.what_it_means}</Section>
             <Section heading="What to do">{e.what_to_do}</Section>
             {e.steps.length ? (
-              <ol className="flex flex-col gap-1 rounded-md bg-muted px-3 py-2">
+              <ol className="flex list-decimal flex-col gap-1 rounded-2xl bg-muted py-3 pr-4 pl-8">
                 {e.steps.map((s) => (
                   <li key={s}>{s}</li>
                 ))}
@@ -368,7 +403,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
               <Section heading="Evidence">
                 <ul className="flex flex-col gap-1">
                   {e.evidence.map((line) => (
-                    <li key={line} className="border-l-2 border-signal/50 pl-2">
+                    <li key={line} className="border-l-2 border-signal/60 pl-3">
                       {line}
                     </li>
                   ))}
@@ -379,7 +414,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
               <Section heading="About these checks">
                 <ul className="flex flex-col gap-1">
                   {e.check_notes.map((note) => (
-                    <li key={note} className="border-l-2 border-muted-foreground/30 pl-2 text-muted-foreground">
+                    <li key={note} className="border-l-2 border-foreground/15 pl-3 text-muted-foreground">
                       {note}
                     </li>
                   ))}
@@ -387,11 +422,11 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
               </Section>
             ) : null}
             <Separator />
-            <span className="text-[0.625rem] text-muted-foreground">
+            <span className="text-[12px] text-muted-foreground">
               {e.source === "machine_translation"
                 ? "Machine translated from the English template; every identifier and number was checked to be unchanged. "
                 : ""}
-              Fields used: <Mono className="text-[0.625rem]">{e.fields_used.join(", ")}</Mono>
+              Fields used: <Mono className="text-[11px]">{e.fields_used.join(", ")}</Mono>
             </span>
           </div>
         )}
@@ -403,7 +438,7 @@ function ExplanationCard({ eventId, label }: { eventId: string | null; label: st
 function Section({ heading, children }: { heading: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <span className="text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground" lang="en">
+      <span className="text-[12px] font-semibold text-muted-foreground" lang="en">
         {heading}
       </span>
       <div>{children}</div>
@@ -423,7 +458,7 @@ function DevicesCard({ home }: { home: HomeDetail }) {
   const rep = home.readiness
   const caps = Object.keys(CAP_LABEL)
   return (
-    <Card className="col-span-8">
+    <Card className="min-w-0 xl:col-span-8">
       <CardHeader>
         <CardTitle>Device readiness</CardTitle>
         <CardDescription>
@@ -441,7 +476,7 @@ function DevicesCard({ home }: { home: HomeDetail }) {
                 <TableHead>Model</TableHead>
                 <TableHead className="text-center">Wi-Fi</TableHead>
                 {caps.map((c) => (
-                  <TableHead key={c} className="text-center font-mono text-[0.625rem]">
+                  <TableHead key={c} className="text-center font-mono text-[11px]">
                     {CAP_LABEL[c]}
                   </TableHead>
                 ))}
@@ -480,7 +515,7 @@ function PlanCard({ home, onExplain }: { home: HomeDetail; onExplain: (id: strin
   const rep = home.readiness
   if (!rep) {
     return (
-      <Card className="col-span-4">
+      <Card className="xl:col-span-4">
         <CardHeader>
           <CardTitle>Migration plan</CardTitle>
         </CardHeader>
@@ -490,7 +525,7 @@ function PlanCard({ home, onExplain }: { home: HomeDetail; onExplain: (id: strin
   }
   const ready = rep.devices.filter((d) => d.verdict === "wpa3_ready").length
   return (
-    <Card className="col-span-4 self-start">
+    <Card className="self-start xl:col-span-4">
       <CardHeader>
         <CardTitle>Migration plan</CardTitle>
         <CardDescription>
@@ -498,18 +533,18 @@ function PlanCard({ home, onExplain }: { home: HomeDetail; onExplain: (id: strin
           device supports WPA3, devices then refuse a WPA2 copy of the network.
         </CardDescription>
         <CardAction>
-          <Button size="sm" variant="outline" onClick={() => onExplain(rep.event_id)}>
+          <Button size="sm" variant="secondary" onClick={() => onExplain(rep.event_id)}>
             Explain plan
           </Button>
         </CardAction>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="flex items-end gap-6">
+        <div className="flex flex-wrap items-end gap-6">
           <div className="flex flex-col">
-            <span className="text-[0.625rem] uppercase tracking-wide text-muted-foreground">Readiness score</span>
-            <span className="text-3xl font-semibold">
+            <Eyebrow>Readiness score</Eyebrow>
+            <span className="font-display text-[44px] leading-none">
               {rep.home_score}
-              <span className="text-sm font-normal text-muted-foreground"> / 100</span>
+              <span className="text-[18px] text-muted-foreground"> / 100</span>
             </span>
           </div>
           <Stat label="Mode">{rep.security_mode}</Stat>
@@ -521,8 +556,8 @@ function PlanCard({ home, onExplain }: { home: HomeDetail; onExplain: (id: strin
         {rep.plan.length ? (
           <ol className="flex flex-col gap-2">
             {rep.plan.map((p) => (
-              <li key={p.step} className="grid grid-cols-[1.5rem_1fr] gap-2">
-                <span className="flex size-5 items-center justify-center rounded-sm bg-primary font-mono text-[0.625rem] text-primary-foreground">
+              <li key={p.step} className="grid grid-cols-[1.75rem_1fr] gap-2">
+                <span className="flex size-6 items-center justify-center rounded-full bg-primary font-display text-[12px] text-primary-foreground">
                   {p.step}
                 </span>
                 <span className="flex flex-col">
@@ -543,7 +578,8 @@ function PlanCard({ home, onExplain }: { home: HomeDetail; onExplain: (id: strin
 export function HomePage() {
   const { homeId = "" } = useParams()
   const [params, setParams] = useSearchParams()
-  const home = useApi<HomeDetail>(`/v1/homes/${encodeURIComponent(homeId)}`)
+  usePageTitle(homeId ? `Home ${homeId}` : "Home")
+  const home = useApi<HomeDetail>(`/v1/homes/${encodeURIComponent(homeId)}`, { live: true })
 
   if (home.error) return <ApiError error={home.error} />
   if (!home.data || home.data.home_id !== homeId) return <PageSkeleton />
@@ -562,8 +598,8 @@ export function HomePage() {
   return (
     <div className="flex flex-col gap-4">
       <HomeHeader home={h} />
-      <div className="grid grid-cols-12 items-start gap-4">
-        <div className="col-span-7 flex flex-col gap-4">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
+        <div className="flex min-w-0 flex-col gap-4 xl:col-span-7">
           <Card>
             <CardHeader>
               <CardTitle>Incident timeline</CardTitle>
@@ -572,7 +608,7 @@ export function HomePage() {
                 network with this home's name and no sign of harm. Select one to see its evidence.
               </CardDescription>
               <CardAction>
-                <Badge variant="outline">{h.incidents.length}</Badge>
+                <Badge variant="secondary" className="font-mono">{h.incidents.length}</Badge>
               </CardAction>
             </CardHeader>
             <CardContent>
@@ -611,7 +647,7 @@ export function HomePage() {
         </div>
         <ExplanationCard eventId={explainId} label={explainLabel} />
       </div>
-      <div className="grid grid-cols-12 items-start gap-4">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
         <DevicesCard home={h} />
         <PlanCard home={h} onExplain={select} />
       </div>

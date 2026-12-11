@@ -1,5 +1,7 @@
 import * as React from "react"
 
+import { LiveTickContext } from "@/lib/live-context"
+
 export type Severity = "info" | "warning" | "critical"
 /** How the fleet reads a twin or downgrade event. A notice is a new same-name network to confirm, not an attack. */
 export type IncidentKind = "alarm" | "warning" | "notice" | "info"
@@ -330,8 +332,11 @@ export interface ApiState<T> {
 }
 
 /** Fetch a GET endpoint; refetches when `path` changes. Pass null to skip.
- * While a new path loads, the previous data stays visible (no flash of empty content). */
-export function useApi<T>(path: string | null): ApiState<T> {
+ * While a new path loads, the previous data stays visible (no flash of empty content).
+ * With `live`, it also refetches on every poll tick (see LiveProvider); a failed poll keeps the last data. */
+export function useApi<T>(path: string | null, opts?: { live?: boolean }): ApiState<T> {
+  const tick = React.useContext(LiveTickContext)
+  const pollTick = opts?.live ? tick : 0
   const [state, setState] = React.useState<{ path: string | null; data: T | undefined; error: Error | undefined }>({
     path: null,
     data: undefined,
@@ -344,10 +349,80 @@ export function useApi<T>(path: string | null): ApiState<T> {
       .then((data) => setState({ path, data, error: undefined }))
       .catch((error: Error) => {
         if (ctrl.signal.aborted) return
-        setState({ path, data: undefined, error })
+        setState((prev) => (prev.path === path && prev.data !== undefined ? prev : { path, data: undefined, error }))
       })
     return () => ctrl.abort()
-  }, [path])
+  }, [path, pollTick])
   const current = state.path === path
   return { data: state.data, error: current ? state.error : undefined, loading: !!path && !current }
+}
+
+/** One line of the live event feed (`GET /v1/feed`), or an incident when the API has no feed. */
+export interface FeedItem {
+  event_id: string
+  home_id: string
+  building_id: string | null
+  ts: string
+  type: string
+  severity: Severity
+  kind: IncidentKind | null
+  subject_bssid: string | null
+}
+
+export interface Health {
+  status: string
+  events: number
+  /** True when the API keeps adding simulated events (server-side replay). */
+  replay?: boolean
+}
+
+function feedItems(body: unknown): FeedItem[] {
+  if (Array.isArray(body)) return body as FeedItem[]
+  if (body && typeof body === "object") {
+    for (const key of ["items", "events", "feed", "incidents"]) {
+      const v = (body as Record<string, unknown>)[key]
+      if (Array.isArray(v)) return v as FeedItem[]
+    }
+  }
+  return []
+}
+
+/** Newest events first, polled with the live tick. Uses `/v1/feed`; on a 404 it falls back to `/v1/incidents`.
+ * `source` comes from the health check: an API without the replay flag has no feed, so asking would only log a 404.
+ * Pass null until the health check has answered. */
+export function useFeed(
+  limit: number,
+  source: "feed" | "incidents" | null
+): { items: FeedItem[] | undefined; error: Error | undefined } {
+  const tick = React.useContext(LiveTickContext)
+  const [noFeed, setNoFeed] = React.useState(false)
+  const fallback = noFeed || source === "incidents"
+  const [state, setState] = React.useState<{ items: FeedItem[] | undefined; error: Error | undefined }>({
+    items: undefined,
+    error: undefined,
+  })
+  React.useEffect(() => {
+    if (source === null) return
+    const ctrl = new AbortController()
+    const run = async () => {
+      if (!fallback) {
+        const r = await fetch(`${BASE}/v1/feed?limit=${limit}`, { signal: ctrl.signal })
+        if (r.status === 404 || !(r.headers.get("content-type") ?? "").includes("json")) {
+          setNoFeed(true)
+          return
+        }
+        if (!r.ok) throw new Error(`${r.status} ${r.statusText}`)
+        setState({ items: feedItems(await r.json()), error: undefined })
+      } else {
+        const body = await getJSON<{ incidents: Incident[] }>(`/v1/incidents?limit=${limit}`, ctrl.signal)
+        setState({ items: body.incidents, error: undefined })
+      }
+    }
+    run().catch((error: Error) => {
+      if (ctrl.signal.aborted) return
+      setState((prev) => (prev.items ? prev : { items: undefined, error }))
+    })
+    return () => ctrl.abort()
+  }, [tick, fallback, limit, source])
+  return state
 }

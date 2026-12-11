@@ -106,7 +106,7 @@ function Grounding({ calls }: { calls: AssistantToolCall[] }) {
                 <TraceCollapsibleContent>
                   <div className="flex flex-col gap-1">
                     <span>{c.summary}</span>
-                    <span className="font-mono text-[0.625rem]">
+                    <span className="font-mono text-[11px]">
                       {c.name}({JSON.stringify(c.arguments)})
                     </span>
                   </div>
@@ -128,7 +128,7 @@ function AnswerMessage({ answer }: { answer: AssistantAnswer }) {
   return (
     <Message align="start">
       <MessageContent>
-        <div className="text-[0.8125rem] leading-relaxed whitespace-pre-wrap" lang={answer.lang}>
+        <div className="text-[14px] leading-relaxed whitespace-pre-wrap" lang={answer.lang}>
           {answer.answer}
         </div>
         <Grounding calls={answer.tool_calls} />
@@ -143,12 +143,12 @@ function AnswerMessage({ answer }: { answer: AssistantAnswer }) {
 function Suggestions({ questions, onPick }: { questions: string[]; onPick: (q: string) => void }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground">Try asking</span>
+      <span className="text-[12px] font-semibold text-muted-foreground">Try asking</span>
       {questions.map((q) => (
         <Button
           key={q}
-          variant="outline"
-          className="h-auto justify-start py-2 text-left whitespace-normal"
+          variant="secondary"
+          className="h-auto justify-start rounded-2xl px-4 py-2.5 text-left whitespace-normal"
           onClick={() => onPick(q)}
         >
           {q}
@@ -203,9 +203,10 @@ export function AssistantPanel({ status }: { status: AssistantStatus }) {
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger render={<Button size="sm" variant="outline" />}>
+      <SheetTrigger render={<Button size="sm" variant="default" />}>
         <HugeiconsIcon icon={BubbleChatQuestionIcon} strokeWidth={2} data-icon="inline-start" />
-        Ask the assistant
+        <span className="hidden sm:inline">Ask the assistant</span>
+        <span className="sm:hidden">Ask</span>
       </SheetTrigger>
       <SheetContent side="right" className="w-full gap-0 sm:max-w-xl data-[side=right]:sm:max-w-xl">
         <SheetHeader className="border-b">
@@ -219,7 +220,7 @@ export function AssistantPanel({ status }: { status: AssistantStatus }) {
               {status.model}
             </Badge>
             <Badge variant="secondary">Read-only</Badge>
-            <span className="text-[0.625rem] text-muted-foreground">
+            <span className="text-[12px] text-muted-foreground">
               {status.remaining_today} of {status.daily_limit} questions left today
             </span>
           </div>
@@ -246,7 +247,7 @@ export function AssistantPanel({ status }: { status: AssistantStatus }) {
                           <Message align="end">
                             <MessageContent>
                               <Bubble variant="tinted" align="end">
-                                <BubbleContent className="text-[0.8125rem]">{e.text}</BubbleContent>
+                                <BubbleContent className="text-[14px]">{e.text}</BubbleContent>
                               </Bubble>
                             </MessageContent>
                           </Message>
@@ -287,7 +288,7 @@ export function AssistantPanel({ status }: { status: AssistantStatus }) {
               if (!tooLong) void send(draft)
             }}
           >
-            <InputGroup>
+            <InputGroup className="h-auto rounded-3xl">
               <InputGroupTextarea
                 value={draft}
                 onChange={(ev) => setDraft(ev.target.value)}
