@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: twinspotter
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /v1/health
+    envVars:
+      - key: TWINSPOTTER_READ_ONLY
+        value: "1"
