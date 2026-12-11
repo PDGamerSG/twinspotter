@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import sqlite3
 import threading
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,6 +93,8 @@ class Store:
         self._listeners: list[Listener] = []
         with self._lock:
             self._conn.executescript(SCHEMA_SQL)
+        # privacy.py: enforced retention runs after each ingest that stored something
+        self.after_ingest: Callable[[IngestResult], None] | None = None
 
     def add_listener(self, listener: Listener) -> None:
         """Call `listener` with the events each ingest newly accepts (used by the webhook router)."""
@@ -165,7 +169,21 @@ class Store:
                 listener(fresh)
             except Exception:  # noqa: BLE001 - a listener must never fail an ingest
                 log.exception("ingest listener failed")
+        if self.after_ingest is not None and result.accepted:
+            self.after_ingest(result)
         return result
+
+    @contextlib.contextmanager
+    def transaction(self) -> Iterator[sqlite3.Cursor]:
+        """A cursor under the store lock; commits on success, rolls back on error (privacy.py uses it)."""
+        with self._lock:
+            cur = self._conn.cursor()
+            try:
+                yield cur
+            except BaseException:
+                self._conn.rollback()
+                raise
+            self._conn.commit()
 
     # ---- reads -------------------------------------------------------------------------
 

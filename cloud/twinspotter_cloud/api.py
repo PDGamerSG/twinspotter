@@ -438,6 +438,8 @@ def create_app(
     integrations.mount(app, store, queries_for, replay)  # export, webhooks, delivery lag
     from .household import build_router as household_router  # household confirmation of notices
     app.include_router(household_router(store, queries_for, sessions, session_triage, clock))
+    from .privacy import build_router as privacy_router  # data manifest, retention, per-home export and erase
+    app.include_router(privacy_router(store, queries_for, read_only=read_only, replay=replay, clock=clock))
     if mcp_route is not None:
         app.router.routes.append(mcp_route)
 

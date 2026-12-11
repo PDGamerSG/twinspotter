@@ -232,6 +232,45 @@ seeds that tuning never saw (ranges used by earlier published runs are refused),
 
 All detection and false-alarm numbers are simulation results; resource numbers are laptop measurements.
 
+## Device pseudonyms (optional key)
+
+Device and client addresses leave the home only as a 6-character pseudonym: `device_id` in a
+readiness report (`dev-xxxxxx`) and `client_id` in a downgrade event. By default it is
+`sha256(home_id|address)[:6]`. That hides the address from casual reading, but it has no
+secret: anyone who holds an event and can guess an address (an address prefix narrows the guess)
+can recompute it.
+
+With a **per-home secret key** the pseudonym is `HMAC-SHA256(key, home_id|address)[:6]`, which
+nobody without the key can recompute, the fleet cloud included. The output has the same prefix,
+length and hexadecimal alphabet, so the event contract does not change. The key stays on the
+gateway; it is never put into an event, a spool row or a log line.
+
+```bash
+# create a key file (JSON, mode 0600); refuses to overwrite an existing one
+../.venv/bin/python -m twinspotter_edge id-key init --file /etc/twinspotter/id_key.json
+# rotate: new current key; keep the last previous key (--keep 0 drops them all)
+../.venv/bin/python -m twinspotter_edge id-key rotate --file /etc/twinspotter/id_key.json --keep 1
+# which pseudonym is this device, under the current and every kept previous key (local support tool)
+../.venv/bin/python -m twinspotter_edge id-key lookup --home home.json --mac aa:bb:cc:dd:ee:ff
+```
+
+Point the home configuration at the file with `"id_key_file": "/etc/twinspotter/id_key.json"`
+(absolute, or relative to the working directory). `"id_key": "<hex, at least 16 bytes>"` puts the
+key in the configuration itself, for tests and simple set-ups. `init` and `rotate` print the key
+id and dates, never the key.
+
+- **No key configured, nothing changes.** The simulator, the benchmark, the showcase data and
+  the tests use homes without a key, so every published number and event stays the same.
+- **After a rotation** every device gets a new pseudonym in the cloud, and the cloud cannot link
+  old to new. The gateway can, while it keeps the previous key (`lookup`); with `--keep 0` nobody
+  can. Old pseudonyms in the cloud age out under the fleet's retention policy.
+- **Limits.** A 6-character pseudonym is pseudonymisation, not anonymisation: it can collide
+  within a large home, and anyone holding the key can recompute it. BSSIDs and SSIDs still leave
+  the home in clear, because the operator must act on the exact transmitter. The fleet's data
+  manifest (`GET /v1/privacy/manifest`, page `/privacy`) lists every field that leaves the home.
+  This is designed to support data-protection obligations such as those of India's DPDP Act,
+  2023; it is not a legal review or a statement that a deployment meets any law.
+
 ## Engine modules
 
 | Module | Job |
@@ -243,6 +282,7 @@ All detection and false-alarm numbers are simulation results; resource numbers a
 | `consensus.py` | the cross-witness signal-vector form of `rssi_geometry`, scoring, incidents, notices and alarms |
 | `readiness.py` | association-request parsing, device verdicts, home score, migration plan |
 | `events.py` | contract event builders and validator |
+| `pseudonym.py` | device pseudonyms: unkeyed hash by default, HMAC with the home's key when configured; key files and rotation |
 | `engine.py`, `params.py`, `cli.py` | orchestration, parameters, command line |
 | `uplink.py` | store-and-forward uplink to the fleet cloud: durable spool, batch sender, backoff (WAN side only) |
 | `tr181.py` | Ready and notices from a TR-181 data model snapshot (no capture; never an alarm) |

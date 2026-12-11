@@ -17,6 +17,7 @@ const NAV = [
   { to: "/campaigns", label: "Campaigns", match: "/campaigns" },
   { to: "/explorer", label: "Explorer", match: "/explorer" },
   { to: "/integrations", label: "Integrations", match: "/integrations" },
+  { to: "/privacy", label: "Privacy", match: "/privacy" },
 ]
 
 function Nav() {

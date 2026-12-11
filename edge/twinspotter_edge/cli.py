@@ -4,6 +4,7 @@
     python -m twinspotter_edge run ... --uplink https://fleet.example --spool /var/lib/twinspotter/spool.db
     python -m twinspotter_edge uplink --spool /var/lib/twinspotter/spool.db --url https://fleet.example [--follow]
     python -m twinspotter_edge tr181 --home home.json --snapshot snap.json --state state.json --out events.jsonl
+    python -m twinspotter_edge id-key init --file /etc/twinspotter/id_key.json   (then rotate, or lookup --home --mac)
 
 Reads capture files only; nothing is transmitted on the radio. `--uplink` sends events over the WAN to the fleet
 cloud through a durable spool (see `uplink.py`); the bearer token, if any, comes from TWINSPOTTER_UPLINK_TOKEN.
@@ -19,6 +20,7 @@ import threading
 from collections import Counter
 
 from . import events as E
+from . import pseudonym as PS
 from . import tr181 as TR
 from . import uplink as U
 from .capture import PcapSource
@@ -105,8 +107,16 @@ def main(argv=None) -> int:
     t.add_argument("--params", help="parameter JSON (defaults: the frozen values)")
     _spool_args(t)
     _sender_args(t)
+    k = sub.add_parser("id-key", help="the home's pseudonym key: init, rotate, or look up a device's pseudonym")
+    k.add_argument("action", choices=("init", "rotate", "lookup"))
+    k.add_argument("--file", help="key file (init, rotate)")
+    k.add_argument("--keep", type=int, default=1, help="rotate: previous keys to keep (0 unlinks old pseudonyms)")
+    k.add_argument("--home", help="lookup: home configuration JSON with id_key_file or id_key")
+    k.add_argument("--mac", help="lookup: device address")
     a = ap.parse_args(argv)
 
+    if a.cmd == "id-key":
+        return _cmd_id_key(a, ap)
     if a.cmd == "uplink":
         return _cmd_uplink(a, ap)
     if a.cmd == "tr181":
@@ -116,6 +126,24 @@ def main(argv=None) -> int:
     if not (a.out or a.uplink or a.spool):
         ap.error("run needs --out, --uplink or --spool")
     return _cmd_run(a)
+
+
+def _cmd_id_key(a, ap) -> int:
+    """The key never goes to stdout; only its id and dates do."""
+    if a.action == "lookup":
+        if not (a.home and a.mac):
+            ap.error("id-key lookup needs --home and --mac")
+        with open(a.home) as f:
+            home = json.load(f)
+        print(json.dumps(PS.lookup(home, a.mac), indent=2))
+        return 0
+    if not a.file:
+        ap.error(f"id-key {a.action} needs --file")
+    ring = PS.init_keyring(a.file) if a.action == "init" else PS.rotate_keyring(a.file, keep=a.keep)
+    public = {"file": a.file, "kid": ring["current"]["kid"], "created": ring["current"]["created"],
+              "previous": [k["kid"] for k in ring["previous"]]}
+    print(json.dumps(public, indent=2))
+    return 0
 
 
 def _cmd_run(a) -> int:

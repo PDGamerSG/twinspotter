@@ -21,7 +21,7 @@ from typing import Optional
 
 from . import features as F
 from .capture import Frame
-from .events import hashed_id
+from .pseudonym import device_id
 
 # Small synthetic OUI table shared with the simulator's device models. A deployment
 # would use the IEEE OUI registry instead.
@@ -169,7 +169,7 @@ class ReadinessCollector:
     def report(self) -> dict:
         devs = []
         for d in sorted(self.devices.values(), key=lambda r: r.mac):
-            devs.append({"device_id": hashed_id(self.home["home_id"], d.mac), "vendor": d.vendor,
+            devs.append({"device_id": device_id(self.home, d.mac), "vendor": d.vendor,
                          "model_hint": d.model_hint, "wifi_gen": d.wifi_gen, "caps": dict(d.caps),
                          "verdict": verdict(d.caps)})
         mode = self.home["security_mode"]
