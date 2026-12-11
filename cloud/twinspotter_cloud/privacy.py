@@ -180,6 +180,9 @@ LIMITS = [
     "operator must act on the exact transmitter.",
     "Every event carries the home id, so in the operator's hands all of it relates to a subscriber.",
     "Whether a BSSID or a hashed device address is personal data under the DPDP Act has not been established.",
+    "Erase covers the database only. Copies kept in memory are not erased: the webhook delivery log (last 200) "
+    "and pending retries, the demo sink's last 50 deliveries and, on the read-only demo, browser-session triage "
+    "and household links. They are gone on restart; copies a webhook receiver already has stay with it.",
 ]
 
 
