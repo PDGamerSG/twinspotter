@@ -8,7 +8,7 @@ RUN pnpm install --frozen-lockfile
 COPY dashboard/ ./
 RUN pnpm build
 
-FROM python:3.13-slim
+FROM python:3.15-slim
 WORKDIR /app
 COPY cloud/ cloud/
 RUN pip install --no-cache-dir ./cloud
